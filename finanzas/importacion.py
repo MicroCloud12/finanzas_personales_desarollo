@@ -27,7 +27,7 @@ REGLAS = [
     (r"MAURICIO NU|NU MEXICO",    "TRANSFERENCIA A NU", "Transferencia", "transferencia", CUENTA_SANTANDER, "NU (Debito)"),
     (r"^RENTA",                   "APARTADO RENTA",     "Transferencia", "transferencia", CUENTA_SANTANDER, "NU (Debito)"),
     (r"DIGITT",                   "PAGO DIGITT",        "Deudas",        "transferencia", CUENTA_SANTANDER, "Digitt"),
-    (r"BANAMEX",                  "PAGO BANAMEX",       "Deudas",        "transferencia", CUENTA_SANTANDER, "Banamex"),
+    (r"BANAMEX",                  "PAGO BANAMEX",       "Deudas",        "transferencia", CUENTA_SANTANDER, "BANAMEX ORO"),
     (r"PAGOAMEX|\bAMEX\b",        "PAGO AMEX",          "Deudas",        "transferencia", CUENTA_SANTANDER, "AMEX"),
     (r"KLAR",                     "TRANSFERENCIA KLAR", "Transferencia", "transferencia", "Klar",           CUENTA_SANTANDER),
     (r"DISP ATM|CAJERO",          "RETIRO DE CAJERO",   "Transferencia", "transferencia", CUENTA_SANTANDER, "Efectivo"),

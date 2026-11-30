@@ -105,8 +105,8 @@ class ImportarTest(TestCase):
         self.assertEqual(t.cuenta_origen, 'Klar')
 
     def test_ligar_despues_recupera_cuenta_y_transferencias(self):
-        """Subí el CSV con 'Banamex' sin tener esa tarjeta: todo quedó sin cuenta y la transferencia hacia
-        ella se guardó como gasto. Doy de alta la tarjeta y --ligar lo arregla sin tocar movimiento por movimiento."""
+        """Subí el CSV con 'Banamex' pero mi tarjeta se llama 'BANAMEX ORO': todo quedó sin cuenta y la
+        transferencia hacia ella se guardó como gasto. --ligar lo arregla sin tocar movimiento por movimiento."""
         from io import StringIO
         from django.core.management import call_command
         filas, _ = leer_csv("Fecha,Descripcion,Categoria,Monto,Tipo,Cuenta de origen,Cuenta de destino\n"
@@ -118,10 +118,10 @@ class ImportarTest(TestCase):
         pago = registro_transacciones.objects.get(descripcion='PAGO BANAMEX ORO')
         self.assertEqual((pago.tipo, pago.origen, pago.destino), ('GASTO', self.nu, None))   # degradada a gasto
 
-        banamex = Deuda.objects.create(propietario=self.user, nombre='Banamex', tipo_deuda='TARJETA_CREDITO',
+        banamex = Deuda.objects.create(propietario=self.user, nombre='BANAMEX ORO', tipo_deuda='TARJETA_CREDITO',
                                        monto_total=D('14100'), tasa_interes=D('59.52'), plazo_meses=1).cuenta
         out = StringIO()
-        call_command('conciliar_saldos', '--usuario', 'mau', '--ligar', 'banamex=Banamex', stdout=out)
+        call_command('conciliar_saldos', '--usuario', 'mau', '--ligar', 'banamex=BANAMEX ORO', stdout=out)
         self.assertIn('1 movimientos como origen y 2 como destino', out.getvalue())
         self.assertIn('1 que estaban como gasto vuelven a ser transferencia', out.getvalue())
 
@@ -136,8 +136,18 @@ class ImportarTest(TestCase):
         self.assertEqual(self.nu.saldo(), D('-500'))
         # ya ligados, volver a correrlo no hace nada
         out = StringIO()
-        call_command('conciliar_saldos', '--usuario', 'mau', '--ligar', 'Banamex=Banamex', stdout=out)
+        call_command('conciliar_saldos', '--usuario', 'mau', '--ligar', 'Banamex=BANAMEX ORO', stdout=out)
         self.assertIn('0 movimientos como origen y 0 como destino', out.getvalue())
+
+    def test_pago_desde_santander_va_a_la_tarjeta_banamex_oro(self):
+        banamex = Deuda.objects.create(propietario=self.user, nombre='BANAMEX ORO', tipo_deuda='TARJETA_CREDITO',
+                                       monto_total=D('14100'), tasa_interes=D('59.52'), plazo_meses=1).cuenta
+        filas, _ = leer_csv("FECHA,HORA,SUCURSAL,CONCEPTO,RETIRO,DEPÓSITO,SALDO,REFERENCIA\n"
+                            "11/13/2026,10:00:00,784,PAGOBANAMEXORO   CIUDAD DE MEX   1111111,-3551,,100,1\n")
+        self.assertEqual((filas[0]['tipo'], filas[0]['destino']), ('TRANSFERENCIA', 'BANAMEX ORO'))
+        importar(self.user, filas)
+        t = registro_transacciones.objects.get(descripcion='PAGO BANAMEX')
+        self.assertEqual((t.tipo, t.origen, t.destino), ('TRANSFERENCIA', self.santander, banamex))
 
     def test_pago_a_prestamo_aplica_regla_del_libro(self):
         prestamo = Deuda.objects.create(propietario=self.user, nombre='Digitt', tipo_deuda='PRESTAMO',

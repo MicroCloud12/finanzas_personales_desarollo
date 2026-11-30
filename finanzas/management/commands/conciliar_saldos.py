@@ -17,8 +17,8 @@ Conciliación de saldos del libro mayor contra la realidad (estado de cuenta).
     python manage.py conciliar_saldos --usuario mauricio --ligar "Efectivo Quincena=Efectivo"
         Liga los movimientos antiguos capturados con el nombre "Efectivo Quincena"
         (texto) a la cuenta "Efectivo" del catálogo. Sirve también cuando subiste un CSV
-        con un nombre de cuenta que no existía (quedaron "sin cuenta"): da de alta o renombra
-        la cuenta y liga con --ligar "Banamex=Banamex". Una transferencia hacia esa cuenta
+        con un nombre de cuenta que no existía (quedaron "sin cuenta"): liga el texto del
+        archivo a tu cuenta con --ligar "Banamex=BANAMEX ORO". Una transferencia hacia esa cuenta
         que se guardó como gasto (porque no se encontró el destino) vuelve a ser transferencia.
 """
 from decimal import Decimal
