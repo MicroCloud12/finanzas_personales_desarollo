@@ -104,6 +104,41 @@ class ImportarTest(TestCase):
         self.assertIsNone(t.origen)
         self.assertEqual(t.cuenta_origen, 'Klar')
 
+    def test_ligar_despues_recupera_cuenta_y_transferencias(self):
+        """Subí el CSV con 'Banamex' sin tener esa tarjeta: todo quedó sin cuenta y la transferencia hacia
+        ella se guardó como gasto. Doy de alta la tarjeta y --ligar lo arregla sin tocar movimiento por movimiento."""
+        from io import StringIO
+        from django.core.management import call_command
+        filas, _ = leer_csv("Fecha,Descripcion,Categoria,Monto,Tipo,Cuenta de origen,Cuenta de destino\n"
+                            "05/09/2026,COSTCO,Supermercado,377.47,gasto,Banamex,\n"
+                            "14/08/2026,PAGO BANAMEX ORO,Deudas,500,transferencia,NU (Debito),Banamex\n"
+                            "03/11/2026,DEVOLUCION PARCO,Devoluciones,10,ingreso,,Banamex\n")
+        r = importar(self.user, filas)
+        self.assertEqual(r['sin_cuenta'], {'Banamex': 3})
+        pago = registro_transacciones.objects.get(descripcion='PAGO BANAMEX ORO')
+        self.assertEqual((pago.tipo, pago.origen, pago.destino), ('GASTO', self.nu, None))   # degradada a gasto
+
+        banamex = Deuda.objects.create(propietario=self.user, nombre='Banamex', tipo_deuda='TARJETA_CREDITO',
+                                       monto_total=D('14100'), tasa_interes=D('59.52'), plazo_meses=1).cuenta
+        out = StringIO()
+        call_command('conciliar_saldos', '--usuario', 'mau', '--ligar', 'banamex=Banamex', stdout=out)
+        self.assertIn('1 movimientos como origen y 2 como destino', out.getvalue())
+        self.assertIn('1 que estaban como gasto vuelven a ser transferencia', out.getvalue())
+
+        costco = registro_transacciones.objects.get(descripcion='COSTCO')
+        self.assertEqual((costco.tipo, costco.origen, costco.destino), ('GASTO', banamex, None))
+        pago.refresh_from_db()
+        self.assertEqual((pago.tipo, pago.origen, pago.destino), ('TRANSFERENCIA', self.nu, banamex))
+        devolucion = registro_transacciones.objects.get(descripcion='DEVOLUCION PARCO')
+        self.assertEqual((devolucion.tipo, devolucion.origen, devolucion.destino), ('INGRESO', None, banamex))
+        # pasivo: debe 377.47 - 500 - 10
+        self.assertEqual(banamex.saldo(), D('377.47') - D('500') - D('10'))
+        self.assertEqual(self.nu.saldo(), D('-500'))
+        # ya ligados, volver a correrlo no hace nada
+        out = StringIO()
+        call_command('conciliar_saldos', '--usuario', 'mau', '--ligar', 'Banamex=Banamex', stdout=out)
+        self.assertIn('0 movimientos como origen y 0 como destino', out.getvalue())
+
     def test_pago_a_prestamo_aplica_regla_del_libro(self):
         prestamo = Deuda.objects.create(propietario=self.user, nombre='Digitt', tipo_deuda='PRESTAMO',
                                         monto_total=D('10000'), tasa_interes=D('30'), plazo_meses=12)
@@ -225,11 +260,21 @@ class BotonSubirCsvTest(TestCase):
         r = self.client.post(reverse('confirmar_csv'), {'fila': ['0']})     # sin archivo pendiente
         self.assertIn('vuelve a subirlo', self.mensajes(r)[-1])
 
-    def test_cuenta_desconocida_avisa_al_guardar(self):
+    def test_cuenta_desconocida_avisa_antes_y_al_guardar(self):
         r = self.subir('movs.csv', "Fecha,Descripcion,Categoria,Monto,Tipo,Cuenta de origen,Cuenta de destino\n"
-                                  "01/11/2026,CAFE,Comida,50,gasto,Klar,\n")
-        r = self.client.post(reverse('confirmar_csv'), {'fila': ['0']})
+                                  "01/11/2026,CAFE,Comida,50,gasto,Klar,\n"
+                                  "02/11/2026,PAGO,Deudas,70,transferencia,Santander,Klar\n"
+                                  "03/11/2026,OXXO,Comida,20,gasto,santander,\n")   # mayúsculas no importan
+        # antes de guardar: la pantalla de revisión dice qué cuenta falta y cómo se llaman las tuyas
+        self.assertEqual(r.context['cuentas_desconocidas'], {'Klar': 2})
+        self.assertContains(r, 'cuentas que no tienes dadas de alta')
+        self.assertContains(r, 'NU (Debito), Santander')
+        r = self.client.post(reverse('confirmar_csv'), {'fila': ['0', '1', '2']})
         self.assertTrue(any("La cuenta 'Klar'" in m for m in self.mensajes(r)))
+        # sin cuentas desconocidas no hay aviso
+        r = self.subir('movs.csv', PROPIO)
+        self.assertEqual(r.context['cuentas_desconocidas'], {})
+        self.assertNotContains(r, 'cuentas que no tienes dadas de alta')
 
     def test_encabezado_con_preambulo_de_santander(self):
         con_preambulo = "Detalle del 11/01/2026 al 11/30/2026 de la cuenta 20**2790\n,Número de registros: 86\n\n\n" + SANTANDER

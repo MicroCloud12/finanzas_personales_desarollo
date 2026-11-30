@@ -16,7 +16,10 @@ Conciliación de saldos del libro mayor contra la realidad (estado de cuenta).
 
     python manage.py conciliar_saldos --usuario mauricio --ligar "Efectivo Quincena=Efectivo"
         Liga los movimientos antiguos capturados con el nombre "Efectivo Quincena"
-        (texto) a la cuenta "Efectivo" del catálogo.
+        (texto) a la cuenta "Efectivo" del catálogo. Sirve también cuando subiste un CSV
+        con un nombre de cuenta que no existía (quedaron "sin cuenta"): da de alta o renombra
+        la cuenta y liga con --ligar "Banamex=Banamex". Una transferencia hacia esa cuenta
+        que se guardó como gasto (porque no se encontró el destino) vuelve a ser transferencia.
 """
 from decimal import Decimal
 
@@ -25,6 +28,42 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Q
 
 from finanzas.models import Cuenta, registro_transacciones
+
+
+def ligar_movimientos(user, nombre_viejo, cuenta):
+    """Liga a `cuenta` los movimientos del usuario que quedaron sin origen/destino y traen `nombre_viejo`
+    como texto en cuenta_origen/cuenta_destino (sin distinguir mayúsculas).
+
+    Se guardan uno por uno con save() para que apliquen las reglas del libro (deuda asociada, pago a
+    préstamo). Una transferencia cuyo destino no existía al importar se guardó como GASTO con el nombre
+    en cuenta_destino: al ligarle el destino vuelve a ser TRANSFERENCIA.
+    Devuelve (ligados como origen, ligados como destino, gastos convertidos en transferencia)."""
+    nombre_viejo = (nombre_viejo or '').strip().lower()
+    n_origen = n_destino = n_transferencias = 0
+    pendientes = (registro_transacciones.objects.filter(propietario=user)
+                  .filter(Q(origen__isnull=True) | Q(destino__isnull=True)).select_related('origen', 'destino'))
+    for t in pendientes:
+        texto_origen = (t.cuenta_origen or '').strip().lower()
+        texto_destino = (t.cuenta_destino or '').strip().lower()
+        cambio = False
+        if t.tipo == 'INGRESO':
+            # formato histórico: el ingreso traía la cuenta en "origen"
+            if t.destino_id is None and nombre_viejo in (texto_destino, texto_origen):
+                t.destino, cambio = cuenta, True
+                n_destino += 1
+        else:
+            if t.origen_id is None and texto_origen == nombre_viejo:
+                t.origen, cambio = cuenta, True
+                n_origen += 1
+            if t.destino_id is None and texto_destino == nombre_viejo and t.origen_id != cuenta.id:
+                t.destino, cambio = cuenta, True
+                n_destino += 1
+                if t.tipo == 'GASTO':
+                    t.tipo = 'TRANSFERENCIA'
+                    n_transferencias += 1
+        if cambio:
+            t.save()
+    return n_origen, n_destino, n_transferencias
 
 
 class Command(BaseCommand):
@@ -76,20 +115,11 @@ class Command(BaseCommand):
         viejo, nuevo = [x.strip() for x in par.split('=', 1)]
         viejo_low = viejo.lower()
         cuenta = self._cuenta(user, nuevo)
-        qs = registro_transacciones.objects.filter(propietario=user)
-        ids_origen = [
-            t.id for t in qs.filter(origen__isnull=True).exclude(tipo='INGRESO')
-            if (t.cuenta_origen or '').strip().lower() == viejo_low
-        ]
-        n_origen = qs.filter(id__in=ids_origen).update(origen=cuenta) if ids_origen else 0
-        ids_destino = [
-            t.id for t in qs.filter(destino__isnull=True)
-            if (t.cuenta_destino or '').strip().lower() == viejo_low
-            or (t.tipo == 'INGRESO' and (t.cuenta_origen or '').strip().lower() == viejo_low)
-        ]
-        n_destino = qs.filter(id__in=ids_destino).update(destino=cuenta) if ids_destino else 0
-        self.stdout.write(self.style.SUCCESS(
-            f"Ligados a '{cuenta.nombre}': {n_origen} movimientos como origen y {n_destino} como destino."))
+        n_origen, n_destino, n_transferencias = ligar_movimientos(user, viejo_low, cuenta)
+        texto = f"Ligados a '{cuenta.nombre}': {n_origen} movimientos como origen y {n_destino} como destino."
+        if n_transferencias:
+            texto += f" {n_transferencias} que estaban como gasto vuelven a ser transferencia."
+        self.stdout.write(self.style.SUCCESS(texto))
 
     def _set(self, user, par):
         if '=' not in par:

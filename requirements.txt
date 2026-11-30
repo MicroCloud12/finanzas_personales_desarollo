@@ -75,7 +75,7 @@ sqlparse==0.6.0
 tqdm==4.67.1
 twelvedata==1.2.25
 typing-inspection==0.4.1
-typing_extensions==4.14.1
+typing_extensions==4.16.0
 tzdata==2025.2
 uritemplate==4.2.0
 urllib3==2.7.0

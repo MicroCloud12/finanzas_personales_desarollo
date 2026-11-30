@@ -24,6 +24,23 @@
     {% include 'partials/_boton_aprobar.html' with texto="Guardar los marcados" only %}
 {% endblock %}
 
+{% block tarjeta %}
+    {% if cuentas_desconocidas %}
+    <div class="mb-6 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900">
+        <p class="font-bold">Ojo: el archivo usa cuentas que no tienes dadas de alta.</p>
+        <ul class="mt-1 list-disc pl-5">
+            {% for nombre, n in cuentas_desconocidas.items %}
+            <li><span class="font-semibold">{{ nombre }}</span> ({{ n }} movimiento{{ n|pluralize }})</li>
+            {% endfor %}
+        </ul>
+        <p class="mt-2">Si guardas así, esos movimientos quedan <span class="font-semibold">sin cuenta</span>: no mueven saldos ni aparecen al filtrar por tarjeta.
+            Tus cuentas se llaman: {{ mis_cuentas|join:", " }}. Lo más fácil es corregir el nombre en el CSV y volver a subirlo, o
+            <a href="{% url 'gestionar_cuentas' %}" target="_blank" class="underline font-semibold">dar de alta la cuenta con ese nombre</a> y volver a subirlo.</p>
+    </div>
+    {% endif %}
+    {{ block.super }}
+{% endblock %}
+
 {% block tarjeta_titulo %}{{ nombre }}{% endblock %}
 {% block tarjeta_herramientas %}
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-500">

@@ -14,7 +14,7 @@ from celery.result import AsyncResult, GroupResult
 from config.celery import app as celery_app
 
 from ..utils import parse_date_safely
-from ..importacion import (a_sesion, aplicar_alias, aprender_alias, coincidencias, completar_desde_historial,
+from ..importacion import (VACIOS, a_sesion, aplicar_alias, aprender_alias, coincidencias, completar_desde_historial,
                            de_sesion, decodificar, importar, leer_csv)
 from ..categorias import Sugeridor, categorias_para, clasificar_ticket, monto_de_ticket
 from ..tasks import (
@@ -186,7 +186,8 @@ def subir_csv(request):
     completar_desde_historial(request.user, aplicar_alias(request.user, filas))
 
     iguales = coincidencias(request.user, filas)
-    nombres = {c.nombre.strip().upper() for c in Cuenta.objects.filter(propietario=request.user)}
+    cuentas = list(Cuenta.objects.filter(propietario=request.user))
+    nombres = {c.nombre.strip().upper() for c in cuentas}
     renglones = [{'i': i, 'fila': f, 'igual': c, 'marcar': c is None, 'ajustable': _convertible(f, c, nombres)}
                  for i, (f, c) in enumerate(zip(filas, iguales))]
     request.session['csv_pendiente'] = {'nombre': archivo.name, 'filas': a_sesion(filas),
@@ -197,7 +198,22 @@ def subir_csv(request):
         'nuevos': sum(1 for r in renglones if r['igual'] is None),
         'repetidos': sum(1 for r in renglones if r['igual'] is not None),
         'por_revisar': sum(1 for f in filas if f['nota']),
+        # Nombres de cuenta del archivo que no están en Mis Tarjetas: si guardas así, esos movimientos
+        # quedan sin cuenta (no afectan saldos ni salen en el filtro por cuenta).
+        'cuentas_desconocidas': _cuentas_desconocidas(filas, nombres),
+        'mis_cuentas': sorted(c.nombre for c in cuentas),
     })
+
+
+def _cuentas_desconocidas(filas, nombres):
+    """{nombre como viene en el archivo: cuántas filas lo usan} para las cuentas que no existen."""
+    desconocidas = {}
+    for f in filas:
+        for nombre in (f['origen'], f['destino']):
+            nombre = nombre.strip()
+            if nombre and nombre.upper() not in VACIOS and nombre.upper() not in nombres:
+                desconocidas[nombre] = desconocidas.get(nombre, 0) + 1
+    return desconocidas
 
 @require_POST
 @login_required
