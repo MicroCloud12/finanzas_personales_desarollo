@@ -14,6 +14,12 @@ Conciliación de saldos del libro mayor contra la realidad (estado de cuenta).
         pasivo: lo que se debe). El comando ajusta `saldo_inicial` para que el
         saldo derivado coincida y reporta la partida conciliatoria.
 
+    python manage.py conciliar_saldos --usuario mauricio --set "BANAMEX ORO=8023.56" --al 2026-11-06
+        Lo mismo, pero el saldo real es el de ESA fecha (el "saldo deudor total" del
+        estado de cuenta con corte ese día). Así lo cargado después del corte, que
+        todavía no has importado, no se mete al saldo inicial y no se duplica cuando
+        subas el siguiente estado.
+
     python manage.py conciliar_saldos --usuario mauricio --ligar "Efectivo Quincena=Efectivo"
         Liga los movimientos antiguos capturados con el nombre "Efectivo Quincena"
         (texto) a la cuenta "Efectivo" del catálogo. Sirve también cuando subiste un CSV
@@ -21,6 +27,7 @@ Conciliación de saldos del libro mayor contra la realidad (estado de cuenta).
         archivo a tu cuenta con --ligar "Banamex=BANAMEX ORO". Una transferencia hacia esa cuenta
         que se guardó como gasto (porque no se encontró el destino) vuelve a ser transferencia.
 """
+from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth.models import User
@@ -75,10 +82,20 @@ class Command(BaseCommand):
                                  '(obligatorio para --set y --ligar)')
         parser.add_argument('--set', action='append', default=[], metavar='CUENTA=SALDO',
                             help='Saldo real de hoy para esa cuenta (se puede repetir)')
+        parser.add_argument('--al', default=None, metavar='AAAA-MM-DD',
+                            help='Fecha a la que corresponde el saldo de --set (p. ej. la fecha de corte). Sin ella, hoy.')
         parser.add_argument('--ligar', action='append', default=[], metavar='NOMBRE_VIEJO=CUENTA',
                             help='Liga movimientos antiguos con ese nombre de texto a una cuenta del catálogo')
 
     def handle(self, *args, **opts):
+        hasta = None
+        if opts['al']:
+            if not opts['set']:
+                raise CommandError("--al solo tiene sentido junto con --set")
+            try:
+                hasta = date.fromisoformat(opts['al'])
+            except ValueError:
+                raise CommandError(f"--al espera una fecha AAAA-MM-DD (viene {opts['al']!r})")
         if opts['usuario'] is None:
             if opts['set'] or opts['ligar']:
                 raise CommandError("--set y --ligar modifican datos de un usuario: indica --usuario <username>")
@@ -98,7 +115,7 @@ class Command(BaseCommand):
         for par in opts['ligar']:
             self._ligar(user, par)
         for par in opts['set']:
-            self._set(user, par)
+            self._set(user, par, hasta)
 
         self._reporte(user)
 
@@ -121,7 +138,7 @@ class Command(BaseCommand):
             texto += f" {n_transferencias} que estaban como gasto vuelven a ser transferencia."
         self.stdout.write(self.style.SUCCESS(texto))
 
-    def _set(self, user, par):
+    def _set(self, user, par, hasta=None):
         if '=' not in par:
             raise CommandError("--set espera CUENTA=SALDO")
         nombre, saldo = [x.strip() for x in par.split('=', 1)]
@@ -130,10 +147,11 @@ class Command(BaseCommand):
             saldo_real = Decimal(saldo.replace(',', ''))
         except Exception:
             raise CommandError(f"Saldo inválido: {saldo!r}")
-        antes = cuenta.saldo()
-        diferencia = cuenta.ajustar_saldo_inicial_para(saldo_real)
+        antes = cuenta.saldo(hasta=hasta)
+        diferencia = cuenta.ajustar_saldo_inicial_para(saldo_real, hasta=hasta)
+        cuando = f"al {hasta:%d/%m/%Y}" if hasta else "hoy"
         self.stdout.write(self.style.SUCCESS(
-            f"{cuenta.nombre}: saldo según libro {antes:,.2f} -> real {saldo_real:,.2f} "
+            f"{cuenta.nombre}: saldo según libro {cuando} {antes:,.2f} -> real {saldo_real:,.2f} "
             f"(partida conciliatoria {diferencia:+,.2f}; saldo inicial ahora {cuenta.saldo_inicial:,.2f})"))
 
     def _reporte(self, user):

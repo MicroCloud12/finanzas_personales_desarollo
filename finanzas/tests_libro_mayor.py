@@ -442,6 +442,27 @@ class ComandoConciliarTest(BaseLibro):
         with self.assertRaises(Exception):
             call_command('conciliar_saldos', '--set', 'BBVA=1', stdout=StringIO())
 
+    def test_set_a_una_fecha_no_absorbe_lo_posterior(self):
+        """Fijo lo que debía en la tarjeta al corte (6-nov) según el estado de cuenta. Lo cargado después
+        del corte, que importaré con el siguiente estado, debe seguir sumando encima, no quedar dentro
+        del saldo inicial."""
+        from io import StringIO
+        from django.core.management import call_command
+        tx(self.user, 'GASTO', 1000, origen=self.tarjeta, fecha=date(2026, 11, 2))     # antes del corte
+        tx(self.user, 'GASTO', 300, origen=self.tarjeta, fecha=date(2026, 11, 20))     # después del corte
+        out = StringIO()
+        call_command('conciliar_saldos', '--usuario', 'mau', '--set', 'Tarjeta Nu=8023.56', '--al', '2026-11-06', stdout=out)
+        self.assertIn('al 06/11/2026', out.getvalue())
+        self.tarjeta.refresh_from_db()
+        self.assertEqual(self.tarjeta.saldo(hasta=date(2026, 11, 6)), D('8023.56'))
+        self.assertEqual(self.tarjeta.saldo(), D('8023.56') + D('300'))
+        self.assertEqual(self.tarjeta.saldo_inicial, D('8023.56') - D('1000'))
+        # --al sin --set o con fecha mal escrita se rechaza
+        with self.assertRaises(Exception):
+            call_command('conciliar_saldos', '--usuario', 'mau', '--al', '2026-11-06', stdout=StringIO())
+        with self.assertRaises(Exception):
+            call_command('conciliar_saldos', '--usuario', 'mau', '--set', 'Tarjeta Nu=1', '--al', '06/11/2026', stdout=StringIO())
+
 
 class TicketsUnClicTest(BaseLibro):
     """La revisión de tickets llega pre-llenada y se aprueba sin capturar nada."""

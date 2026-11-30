@@ -118,6 +118,9 @@ python manage.py conciliar_saldos --usuario <username> --ligar "Efectivo Quincen
 # Fijar el saldo real de hoy (lo que dice el banco / lo que debes) de una cuenta
 python manage.py conciliar_saldos --usuario <username> --set "BBVA=12345.67" --set "Tarjeta Nu=2300"
 
+# Lo mismo pero a la fecha de corte del estado de cuenta (lo cargado después no entra al saldo inicial)
+python manage.py conciliar_saldos --usuario <username> --set "BANAMEX ORO=8023.56" --al 2026-11-06
+
 # Estado de resultados, flujo de efectivo y balance general del mes
 python manage.py estado_financiero --usuario <username> --mes 2026-10
 ```
