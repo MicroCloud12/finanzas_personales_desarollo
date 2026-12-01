@@ -125,49 +125,71 @@ python manage.py conciliar_saldos --usuario <username> --set "BANAMEX ORO=8023.5
 python manage.py estado_financiero --usuario <username> --mes 2026-10
 ```
 
-## Conexión bancaria (Belvo, sandbox)
+## Conexión bancaria (Syncfy o Belvo)
 
 Opción **aparte** de Subir CSV (ese flujo no cambia): en el menú, **Bancos conectados** vincula un banco
-a través de [Belvo](https://developers.belvo.com), un agregador con consentimiento del usuario: las
-credenciales del banco se capturan en el widget de Belvo y nunca pasan por la app, que solo recibe un
-`link_id` (se guarda cifrado) con el que pide cuentas y movimientos por API. Lo que llega recorre el mismo
-camino que un CSV: alias, historial, detección de duplicados, la pantalla **Revisar antes de guardar** y
-el mismo botón Guardar (`confirmar_csv`). El código vive en `finanzas/bancos/` detrás de la interfaz
-`ProveedorBancario` (`instituciones`, `crear_token_widget`, `cuentas`, `movimientos`), así que se puede
-agregar otro agregador (Finerio Connect, Syncfy…) sin tocar vistas ni pantallas.
+a través de un agregador con consentimiento del usuario: las credenciales del banco se capturan en el
+widget del proveedor y nunca pasan por la app, que solo recibe un identificador (se guarda cifrado) con el
+que pide cuentas y movimientos por API. Lo que llega recorre el mismo camino que un CSV: alias, historial,
+detección de duplicados, la pantalla **Revisar antes de guardar** y el mismo botón Guardar
+(`confirmar_csv`). El código vive en `finanzas/bancos/` detrás de la interfaz `ProveedorBancario`
+(`instituciones`, `crear_token_widget`, `cuentas`, `movimientos`); para agregar otro agregador basta una
+clase nueva registrada en `PROVEEDORES`.
 
-### 1. Llaves de sandbox
+Proveedores:
 
-1. Crea una cuenta gratuita en https://dashboard.belvo.com y entra al ambiente **Sandbox**.
-2. En **API Keys → Generate new keys** copia el *Secret ID* y el *Secret Password* (el password solo se
-   muestra una vez).
-3. En `.env` (con Docker: en el `.env` del servidor y `docker compose up -d web`):
+- **Syncfy** (antes Paybook, `finanzas/bancos/syncfy.py`): el recomendado. Agregador mexicano que cubre
+  Banamex, Santander, BBVA, Banorte, HSBC, Scotiabank, Inbursa, Hey Banco… para personas
+  (lista en https://syncfy.com/coverage/). Nu no está en ningún agregador: sigue por CSV.
+- **Belvo** (`finanzas/bancos/belvo.py`): hoy solo documenta datos bancarios de Brasil (para México ofrece
+  SAT, nómina y pagos) y su registro pide datos de empresa. Se conserva por si vuelve a cubrir México.
+
+`BANCOS_PROVEEDOR` en `.env` elige cuál usa "Conectar banco" (`syncfy` o `belvo`); si está vacío se usa
+el primero que tenga llaves. Las conexiones ya hechas siguen sincronizando con el proveedor con el que se
+crearon.
+
+### 1. Llaves de Syncfy (sandbox)
+
+1. Regístrate en https://syncfy.com (solo pide un correo). El panel da una API key de **sandbox** y otra
+   de producción; la de sandbox sirve para probar con sitios ficticios sin credenciales reales.
+2. En `.env` (con Docker: en el `.env` del servidor y `docker compose up -d web`):
 
 ```
-BELVO_SECRET_ID=<secret id>
-BELVO_SECRET_PASSWORD=<secret password>
-BELVO_URL=https://sandbox.belvo.com
+BANCOS_PROVEEDOR=syncfy
+SYNCFY_API_KEY=<api key de sandbox>
+SYNCFY_SANDBOX=1
 ```
 
-4. Aplica la migración (crea `ConexionBancaria` y `CuentaVinculada`):
+3. Aplica las migraciones (crean `ConexionBancaria`, `CuentaVinculada` y `UsuarioProveedor`):
 
 ```bash
 python manage.py migrate finanzas
 ```
 
-Sin llaves, la pantalla lo avisa y Subir CSV sigue funcionando igual.
+Sin llaves, la pantalla lo avisa y Subir CSV sigue funcionando igual. Para bancos reales: API key de
+producción y `SYNCFY_SANDBOX=0` (Syncfy pide firmar su contrato de servicio antes de dar acceso a
+producción; su prueba gratuita y sus precios se ven en el panel).
 
-### 2. Probar con los bancos ficticios
+Cómo habla la app con Syncfy: la API key es de la app; cada usuario se registra una sola vez como "user"
+en Syncfy (`UsuarioProveedor` guarda su `id_user` cifrado; a Syncfy solo va un identificador numérico,
+nunca nombre ni correo) y con él se abre un token de sesión que sirve para el widget y para pedir cuentas y
+movimientos. El widget devuelve un `id_credential`; el link que se guarda es `id_user:id_credential`, y lo
+arma el servidor.
 
-1. **Bancos conectados → Conectar banco** abre el Belvo Connect Widget. Elige un banco de prueba (p. ej.
-   **Erebor**, `erebor_mx_retail`) y usa las credenciales de prueba del sandbox que lista la documentación
-   de Belvo (al escribir esto: usuario `bnk100`, contraseña `full`; hay otras para simular MFA o errores).
-2. Al terminar, el widget regresa el `link_id`: la app guarda la conexión y trae sus cuentas. En
+### 2. Probar con los sitios ficticios de Syncfy
+
+1. **Bancos conectados → Conectar banco** abre el widget de Syncfy. Elige un sitio de prueba: **Normal**
+   (usuario `test`, contraseña `test`) o **Token**, que simula un banco con token como Banamex (usuario
+   `test`, contraseña `test`, token `89704371`). La lista completa está en la documentación de Syncfy,
+   sección *Environments → Sandbox*.
+2. Al terminar, el widget regresa la credencial: la app guarda la conexión y trae sus cuentas. En
    **Cuentas** indica a cuál de tus cuentas de Mis Tarjetas corresponde cada una, crea una nueva con ese
    nombre, o déjala en "No importar".
 3. **Sincronizar** trae los movimientos desde la última sincronización (90 días la primera vez; la fecha
    se puede cambiar) y los muestra en la pantalla de revisión. Lo que parece ya registrado (mismo monto,
-   misma dirección, fecha ±3 días) llega desmarcado, igual que con un CSV.
+   misma dirección, fecha ±3 días) llega desmarcado, igual que con un CSV. Antes de pedirlos, la app le
+   pide a Syncfy que vuelva a entrar al banco (solo en credenciales sin token/2FA; Syncfy limita a un
+   pull cada 5 minutos y es asíncrono, así que lo nuevo puede aparecer hasta la siguiente sincronización).
 4. Volver a sincronizar no duplica: la pantalla marca los repetidos y `importar` omite lo que ya está.
 
 Por terminal, sin pantalla (guarda solo lo que no parece ya registrado):
@@ -178,11 +200,18 @@ python manage.py sincronizar_bancos --usuario <username> --desde 2026-11-01 --co
 python manage.py sincronizar_bancos --usuario <username> --solo-ver                      # muestra sin guardar
 ```
 
-Cómo se leen los movimientos de Belvo: `OUTFLOW` es un gasto que sale de la cuenta ligada; `INFLOW` es un
-ingreso a ella, salvo en tarjetas y préstamos, donde es un pago a la tarjeta (transferencia hacia ella sin
-origen, para que lo completes en la revisión). La categoría de Belvo se traduce a las de la app
-(`CATEGORIAS` en `finanzas/bancos/belvo.py`); lo que no reconoce llega con nota "Revisar" para que el
-historial o tú lo completen, y lo que corrijas en pantalla se aprende como alias, igual que con el CSV.
+Cómo se leen los movimientos de Syncfy: el monto viene con signo; negativo es un gasto que sale de la cuenta
+ligada y positivo un ingreso a ella, salvo en tarjetas y préstamos, donde es un pago a la tarjeta
+(transferencia hacia ella sin origen, para que lo completes en la revisión). Syncfy no categoriza, así que
+todo llega con nota "Revisar" salvo lo que el historial o los alias completen; lo que corrijas en pantalla
+se aprende como alias, igual que con el CSV. Las fechas son timestamps y se toman en la zona de México.
+
+### 3. Belvo (opcional)
+
+Llaves de **API Keys** del dashboard https://dashboard.belvo.com (el *Secret Password* solo se muestra una
+vez) en `.env`: `BELVO_SECRET_ID`, `BELVO_SECRET_PASSWORD` y `BELVO_URL=https://sandbox.belvo.com`
+(producción: `https://api.belvo.com`), con `BANCOS_PROVEEDOR=belvo`. `OUTFLOW` es gasto, `INFLOW` ingreso o
+pago a tarjeta, y su categoría se traduce con `CATEGORIAS` en `finanzas/bancos/belvo.py`.
 
 Pruebas (HTTP simulado, sin red): `python manage.py test finanzas.tests_bancos --settings=test_settings`.
 

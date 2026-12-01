@@ -131,6 +131,7 @@ class ProveedorBancario(ABC):
     `ConexionBancaria.proveedor`; `etiqueta` es como se muestra."""
     nombre = ""
     etiqueta = ""
+    variables = ()         # variables de entorno con sus llaves (la pantalla las nombra si faltan)
     configurado = True     # ¿tiene sus llaves? (False -> la pantalla explica qué variables faltan)
     es_sandbox = False     # ¿apunta a un ambiente de prueba con bancos ficticios?
 
@@ -152,6 +153,11 @@ class ProveedorBancario(ABC):
         """Movimientos desde la fecha `desde` (inclusive) de las cuentas del link, ya normalizados
         con `normalizar_movimiento`. `cuentas_por_id` = {id de cuenta del proveedor: Cuenta del usuario};
         los movimientos de cuentas que no estén ahí (no mapeadas) se omiten."""
+
+    def link_desde_widget(self, link_id, usuario) -> str:
+        """Lo que el widget devolvió -> link_id que se guarda. Por defecto es el mismo; un proveedor
+        puede completarlo del lado del servidor (Syncfy le antepone el id_user del usuario)."""
+        return link_id
 
     def eliminar_link(self, link_id) -> None:
         """Borra el link en el proveedor (al desvincular). Opcional: por defecto no hace nada."""

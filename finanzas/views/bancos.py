@@ -60,12 +60,18 @@ def conectar_banco(request):
     if request.method == 'POST':
         link_id = (request.POST.get('link_id') or '').strip()
         institucion = (request.POST.get('institucion') or '').strip()[:100]
+        institucion_nombre = (request.POST.get('institucion_nombre') or '').strip()[:100]
         if not link_id:
             messages.error(request, "El banco no devolvió un identificador de conexión; inténtalo de nuevo.")
             return redirect('bancos_conectados')
+        try:
+            link_id = proveedor.link_desde_widget(link_id, request.user)
+        except ErrorProveedor as e:
+            messages.error(request, f"No pude completar la vinculación: {e}")
+            return redirect('bancos_conectados')
         conexion = ConexionBancaria.objects.create(
             propietario=request.user, proveedor=proveedor.nombre, link_id=link_id[:100],
-            institucion=institucion, institucion_nombre=_nombre_institucion(proveedor, institucion))
+            institucion=institucion, institucion_nombre=institucion_nombre or _nombre_institucion(proveedor, institucion))
         try:
             cuentas = registrar_cuentas(conexion, proveedor)
         except ErrorProveedor as e:

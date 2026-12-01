@@ -5,6 +5,8 @@ ConexionBancaria  un link del usuario con un banco a través de un proveedor (Be
                   va cifrado con los mismos campos cifrados del proyecto (Nivel 2, por usuario).
 CuentaVinculada   cada cuenta que el banco reporta para ese link y la `Cuenta` del libro mayor a la
                   que el usuario decidió ligarla (sin `cuenta` = no se importan sus movimientos).
+UsuarioProveedor  el usuario de la app registrado en el proveedor (Syncfy pide un "user" por persona
+                  y con él abre las sesiones); su id va cifrado.
 """
 from django.contrib.auth.models import User
 from django.db import models
@@ -99,3 +101,20 @@ class CuentaVinculada(models.Model):
     def tipo_sugerido_nombre(self):
         from ..models import Cuenta
         return dict(Cuenta.TIPO_CUENTA).get(self.tipo_sugerido, self.tipo_sugerido)
+
+
+class UsuarioProveedor(models.Model):
+    propietario = models.ForeignKey(User, on_delete=models.CASCADE, related_name='usuarios_proveedor')
+    proveedor = models.CharField(max_length=20, help_text="Clave del proveedor (ver finanzas/bancos)")
+    id_externo = EncryptedCharField(max_length=100, help_text="Id del usuario en el proveedor (id_user de Syncfy)")
+    creado = models.DateTimeField(auto_now_add=True)
+
+    objects = _EncryptedManager()
+
+    class Meta:
+        unique_together = ('propietario', 'proveedor')
+        verbose_name = "Usuario en proveedor"
+        verbose_name_plural = "Usuarios en proveedores"
+
+    def __str__(self):
+        return f"{self.propietario_id} en {self.proveedor}"

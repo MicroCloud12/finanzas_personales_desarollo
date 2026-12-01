@@ -48,6 +48,7 @@ CATEGORIAS = {
 class Belvo(ProveedorBancario):
     nombre = "belvo"
     etiqueta = "Belvo"
+    variables = ("BELVO_SECRET_ID", "BELVO_SECRET_PASSWORD")
 
     def __init__(self, secret_id=None, secret_password=None, url=None, session=None):
         self.secret_id = secret_id or os.getenv("BELVO_SECRET_ID", "").strip()

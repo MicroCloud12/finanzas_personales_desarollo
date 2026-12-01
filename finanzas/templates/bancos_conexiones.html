@@ -33,13 +33,19 @@
     {% if not configurado %}
     <div class="mb-6 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900">
         <p class="font-bold">Falta configurar el proveedor ({{ proveedor.etiqueta }}).</p>
-        <p class="mt-1">Pon <code>BELVO_SECRET_ID</code> y <code>BELVO_SECRET_PASSWORD</code> en las variables de entorno
-            (ver la sección "Conexión bancaria" del README). Mientras, Subir CSV sigue funcionando igual.</p>
+        <p class="mt-1">Pon {% for v in proveedor.variables %}<code>{{ v }}</code>{% if not forloop.last %} y {% endif %}{% endfor %}
+            en las variables de entorno (ver la sección "Conexión bancaria" del README). Mientras, Subir CSV sigue funcionando igual.</p>
     </div>
     {% elif es_sandbox %}
     <div class="mb-6 rounded-2xl border border-sky-200 bg-sky-50 px-5 py-4 text-sm text-sky-900">
+        {% if proveedor.nombre == 'syncfy' %}
+        <p><span class="font-bold">Modo sandbox de Syncfy:</span> los bancos son sitios de prueba (Normal, Token…) con usuario y
+            contraseña <code>test</code>, y los movimientos son ficticios. Para bancos reales pon la API key de producción
+            y <code>SYNCFY_SANDBOX=0</code>.</p>
+        {% else %}
         <p><span class="font-bold">Modo sandbox de {{ proveedor.etiqueta }}:</span> los bancos son ficticios (Erebor, Gringotts…)
             y los movimientos son de prueba. Para bancos reales cambia <code>BELVO_URL</code> y las llaves al ambiente de producción.</p>
+        {% endif %}
     </div>
     {% endif %}
 

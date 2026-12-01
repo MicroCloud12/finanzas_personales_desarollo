@@ -1,11 +1,11 @@
 """
 Pruebas de la conexión bancaria (finanzas/bancos, las vistas "Bancos conectados" y el command
-sincronizar_bancos) con HTTP simulado: nunca se habla con Belvo.
+sincronizar_bancos) con HTTP simulado: nunca se habla con Belvo ni con Syncfy.
 
 Correr:  python manage.py test finanzas.tests_bancos --settings=test_settings
 """
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from io import StringIO
 from unittest.mock import patch
@@ -18,10 +18,11 @@ from django.test import TestCase
 from django.urls import reverse
 
 from . import bancos
-from .bancos import Belvo, ErrorProveedor, ProveedorNoConfigurado, normalizar_movimiento, obtener_proveedor
+from .bancos import Belvo, ErrorProveedor, ProveedorNoConfigurado, Syncfy, normalizar_movimiento, obtener_proveedor
 from .bancos.base import NOTA_PAGO_TARJETA, NOTA_SIN_CATEGORIA, NOTA_TRANSFERENCIA
-from .bancos.models import ConexionBancaria, CuentaVinculada
+from .bancos.models import ConexionBancaria, CuentaVinculada, UsuarioProveedor
 from .bancos.sincronizacion import fecha_desde, importar_nuevos, registrar_cuentas, traer_movimientos
+from .bancos.syncfy import ZONA_BANCOS
 from .importacion import leer_csv
 from .models import AliasComercio, Cuenta, Deuda, registro_transacciones
 
@@ -52,12 +53,13 @@ class SesionFalsa:
     """Hace de requests.Session: responde según (método, ruta) y recuerda lo que se le pidió.
     Una respuesta puede ser: datos (200), (status, datos) o una función (url, kwargs) -> cualquiera de los dos."""
 
-    def __init__(self, respuestas):
+    def __init__(self, respuestas, host='belvo.com'):
         self.respuestas = respuestas
+        self.host = host
         self.llamadas = []
 
     def request(self, metodo, url, **kwargs):
-        ruta = url.split('belvo.com', 1)[-1].split('?')[0]
+        ruta = url.split(self.host, 1)[-1].split('?')[0]
         self.llamadas.append((metodo, ruta, kwargs))
         resp = self.respuestas.get((metodo, ruta))
         if resp is None:
@@ -139,9 +141,10 @@ class BaseBancos(TestCase):
                                        numero='****9876', categoria='CREDIT_CARD', cuenta=self.oro)
         CuentaVinculada.objects.create(conexion=self.conexion, id_externo='acc-ahorro', nombre='Ahorro', categoria='SAVINGS_ACCOUNT')
         self.sesion = SesionFalsa(respuestas_belvo())
-        parche = patch.dict(bancos.PROVEEDORES, {'belvo': belvo_falso(self.sesion)})
-        parche.start()
-        self.addCleanup(parche.stop)
+        for parche in (patch.dict(bancos.PROVEEDORES, {'belvo': belvo_falso(self.sesion)}),
+                       patch.object(bancos, 'PROVEEDOR_POR_DEFECTO', 'belvo')):
+            parche.start()
+            self.addCleanup(parche.stop)
         self.belvo = obtener_proveedor()
 
 
@@ -579,3 +582,352 @@ class CommandSincronizarBancosTest(BaseBancos):
         salida = self.correr('--usuario', 'mau')
         self.assertIn('banco caído', salida)
         self.assertIn('Total guardados: 0', salida)
+
+
+# ================================================================ Syncfy
+ID_USER = '5dde750d8c91e77a123e7013'
+ID_CRED = '5e727097db79ef1a0b3193a2'
+LINK_SYNCFY = f'{ID_USER}:{ID_CRED}'
+TIPO_BANCO = '56cf4f5b784806cf028b4568'
+
+
+def sobre(respuesta, code=200):
+    """El sobre con el que Syncfy envuelve toda respuesta."""
+    return {'rid': 'rid-1', 'code': code, 'errors': None, 'status': True, 'message': None, 'response': respuesta}
+
+
+def ts_sf(dia, hora=12):
+    return int(datetime.combine(dia, time(hora), tzinfo=ZONA_BANCOS).timestamp())
+
+
+CUENTAS_SYNCFY = [
+    {'id_account': 'sf-cheques', 'name': 'ACME Checking', 'number': '00001234', 'balance': 1099, 'currency': 'MXN',
+     'account_type': 'Checking', 'is_disable': 0, 'id_site': 'site-normal', 'site': {'name': 'Normal', 'organization': 'Acme Bank'}},
+    {'id_account': 'sf-oro', 'name': 'ACME Credit Card', 'number': '****9876', 'balance': -1500, 'currency': 'MXN',
+     'account_type': 'Credit Card', 'is_disable': 0, 'site': {'name': 'Normal', 'organization': 'Acme Bank'}},
+    {'id_account': 'sf-ahorro', 'name': 'ACME Savings', 'number': '5555', 'balance': 10, 'currency': 'MXN',
+     'account_type': 'Savings', 'is_disable': 0},
+    {'id_account': 'sf-vieja', 'name': 'Cerrada', 'account_type': 'Checking', 'is_disable': 1},
+]
+
+
+def txs(id, cuenta, fecha, monto, descripcion, pendiente=0, borrada=0):
+    return {'id_transaction': id, 'id_account': cuenta, 'id_credential': ID_CRED, 'description': descripcion,
+            'amount': monto, 'currency': 'MXN', 'dt_transaction': ts_sf(fecha), 'is_pending': pendiente,
+            'is_deleted': borrada, 'is_disable': 0}
+
+
+MOVIMIENTOS_SYNCFY = [
+    txs('s1', 'sf-cheques', hace(2), -168.88, 'DLO*UBER RIDE    CIUDAD DE MEX'),
+    txs('s2', 'sf-cheques', hace(5), 23827.49, 'ABONO NOMINA EMPRESA SA'),
+    txs('s3', 'sf-oro', hace(3), -350.5, 'AMAZON MX'),
+    txs('s4', 'sf-oro', hace(1), 1000, 'PAGO TARJETA'),
+    txs('s5', 'sf-ahorro', hace(1), 50, 'INTERESES'),               # cuenta no ligada: se omite
+    txs('s6', 'sf-cheques', hace(1), -99.5, 'TIENDA RARA', pendiente=1),
+    txs('s7', 'sf-cheques', hace(4), -10, 'BORRADA', borrada=1),     # borrada en el banco: se omite
+    txs('s8', 'sf-cheques', hace(200), -5, 'VIEJA'),                 # fuera del periodo: se omite
+]
+N_SYNCFY = 5   # s1, s2, s3, s4, s6
+
+
+def respuestas_syncfy(movimientos=None, cuentas=None, usuario_existente=False, twofa=0):
+    movimientos = MOVIMIENTOS_SYNCFY if movimientos is None else movimientos
+    cuentas = CUENTAS_SYNCFY if cuentas is None else cuentas
+
+    def usuarios(url, kwargs):
+        params = kwargs.get('params') or {}
+        if params.get('id_external') and not usuario_existente:
+            return sobre([])
+        return sobre([{'id_user': ID_USER, 'id_external': params.get('id_external') or 'finanzas-1', 'name': 'finanzas-1'}])
+
+    def transacciones(url, kwargs):
+        params = kwargs.get('params') or {}
+        skip, limit = int(params.get('skip', 0)), int(params.get('limit', 500))
+        return sobre(movimientos[skip:skip + limit])
+
+    return {
+        ('GET', '/v1/users'): usuarios,
+        ('POST', '/v1/users'): sobre({'id_user': ID_USER, 'id_external': 'finanzas-1', 'name': 'finanzas-1'}),
+        ('POST', '/v1/sessions'): sobre({'token': 'tok-sesion'}),
+        ('GET', '/v1/accounts'): sobre(cuentas),
+        ('GET', '/v1/credentials'): sobre([{'id_credential': ID_CRED, 'is_twofa': twofa, 'can_sync': 1}]),
+        ('PUT', f'/v1/credentials/{ID_CRED}/pulls'): sobre({'id_credential': ID_CRED, 'id_job': 'job-1'}),
+        ('GET', '/v1/transactions'): transacciones,
+        ('DELETE', f'/v1/credentials/{ID_CRED}'): sobre(True),
+        ('GET', '/v1/catalogues/organizations/sites'): sobre([
+            {'id_site_organization': 'org-acme', 'id_site_organization_type': TIPO_BANCO, 'name': 'Acme Bank',
+             'avatar': '/assets/acme', 'sites': [{'id_site': 'site-normal', 'name': 'Normal'}, {'id_site': 'site-token', 'name': 'Token'}]},
+            {'id_site_organization': 'org-sat', 'id_site_organization_type': 'otro-tipo', 'name': 'SAT',
+             'sites': [{'id_site': 'site-sat', 'name': 'SAT'}]},
+        ]),
+    }
+
+
+def syncfy_falso(sesion, api_key='key-prueba', sandbox=True):
+    class SyncfyFalso(Syncfy):
+        def __init__(self, **kwargs):
+            super().__init__(api_key=api_key, sandbox=sandbox, session=sesion)
+    return SyncfyFalso
+
+
+class BaseSyncfy(TestCase):
+    """Usuario con dos cuentas y Syncfy simulado como proveedor por defecto."""
+
+    def setUp(self):
+        self.user = User.objects.create_user('mau', password='x')
+        self.cheques = Cuenta.objects.create(propietario=self.user, nombre='Acme Cheques', tipo='DEBITO', saldo_inicial=D('10000'))
+        self.oro = Cuenta.objects.create(propietario=self.user, nombre='Acme Oro', tipo='CREDITO')
+        self.sesion = SesionFalsa(respuestas_syncfy(), host='syncfy.com')
+        for parche in (patch.dict(bancos.PROVEEDORES, {'syncfy': syncfy_falso(self.sesion)}),
+                       patch.object(bancos, 'PROVEEDOR_POR_DEFECTO', 'syncfy')):
+            parche.start()
+            self.addCleanup(parche.stop)
+        self.syncfy = obtener_proveedor()
+        self.mapeo = {'sf-cheques': self.cheques, 'sf-oro': self.oro}
+
+    def conexion_lista(self):
+        conexion = ConexionBancaria.objects.create(propietario=self.user, proveedor='syncfy', link_id=LINK_SYNCFY,
+                                                   institucion='site-normal', institucion_nombre='Acme Bank · Normal')
+        CuentaVinculada.objects.create(conexion=conexion, id_externo='sf-cheques', nombre='ACME Checking',
+                                       numero='00001234', categoria='CHECKING_ACCOUNT', cuenta=self.cheques)
+        CuentaVinculada.objects.create(conexion=conexion, id_externo='sf-oro', nombre='ACME Credit Card',
+                                       numero='****9876', categoria='CREDIT_CARD', cuenta=self.oro)
+        CuentaVinculada.objects.create(conexion=conexion, id_externo='sf-ahorro', nombre='ACME Savings', categoria='SAVINGS_ACCOUNT')
+        return conexion
+
+
+class SyncfyClienteTest(BaseSyncfy):
+    def test_llaves_del_entorno_y_sin_llaves_no_sale_a_la_red(self):
+        with patch.dict('os.environ', {'SYNCFY_API_KEY': '', 'SYNCFY_SANDBOX': '', 'SYNCFY_URL': ''}):
+            s = Syncfy(session=self.sesion)
+            self.assertFalse(s.configurado)
+            self.assertTrue(s.es_sandbox)
+            with self.assertRaises(ProveedorNoConfigurado):
+                s.crear_token_widget(self.user)
+        self.assertEqual(self.sesion.llamadas, [])
+        with patch.dict('os.environ', {'SYNCFY_API_KEY': ' abc ', 'SYNCFY_SANDBOX': '0', 'SYNCFY_URL': 'https://opendata-api.syncfy.com/'}):
+            s = Syncfy(session=self.sesion)
+            self.assertEqual((s.configurado, s.es_sandbox, s.url, s.api_key), (True, False, 'https://opendata-api.syncfy.com', 'abc'))
+
+    def test_proveedor_por_defecto(self):
+        with patch.object(bancos, 'PROVEEDOR_POR_DEFECTO', None):
+            with patch.dict('os.environ', {'BANCOS_PROVEEDOR': 'belvo'}):
+                self.assertEqual(bancos.proveedor_por_defecto(), 'belvo')
+            with patch.dict('os.environ', {'BANCOS_PROVEEDOR': 'inventado'}):
+                self.assertEqual(bancos.proveedor_por_defecto(), 'syncfy')     # el primero con llaves (el falso)
+                self.assertIsInstance(obtener_proveedor(), Syncfy)
+        self.assertIsInstance(obtener_proveedor('belvo'), Belvo)               # las conexiones viejas siguen con Belvo
+        with self.assertRaises(ErrorProveedor):
+            obtener_proveedor('inventado')
+
+    def test_el_usuario_se_registra_una_vez_y_queda_cifrado(self):
+        token = self.syncfy.crear_token_widget(self.user)
+        self.assertEqual(token, {'access': 'tok-sesion', 'id_user': ID_USER})
+        self.assertEqual(self.sesion.rutas(), [('GET', '/v1/users'), ('POST', '/v1/users'), ('POST', '/v1/sessions')])
+        _, _, kwargs = self.sesion.llamadas[1]
+        self.assertEqual(kwargs['json'], {'id_external': f'finanzas-{self.user.pk}', 'name': f'finanzas-{self.user.pk}'})  # ni nombre ni correo
+        self.assertEqual(kwargs['headers']['Authorization'], 'api_key api_key=key-prueba')
+        registro = UsuarioProveedor.objects.get(propietario=self.user, proveedor='syncfy')
+        self.assertEqual(registro.id_externo, ID_USER)
+        with connection.cursor() as cur:
+            cur.execute('SELECT id_externo FROM finanzas_usuarioproveedor WHERE id = %s', [registro.id])
+            self.assertTrue(cur.fetchone()[0].startswith('enc:v1:'))
+        # La segunda vez ya no crea el usuario en Syncfy
+        self.syncfy.crear_token_widget(self.user)
+        self.assertEqual(self.sesion.rutas('POST').count(('POST', '/v1/users')), 1)
+        self.assertEqual(UsuarioProveedor.objects.count(), 1)
+
+    def test_reutiliza_el_usuario_que_ya_existe_en_syncfy(self):
+        sesion = SesionFalsa(respuestas_syncfy(usuario_existente=True), host='syncfy.com')
+        s = syncfy_falso(sesion)()
+        self.assertEqual(s.id_usuario(self.user), ID_USER)
+        self.assertEqual(sesion.rutas(), [('GET', '/v1/users')])
+        self.assertEqual(UsuarioProveedor.objects.get().id_externo, ID_USER)
+
+    def test_link_desde_widget_lo_arma_el_servidor(self):
+        self.assertEqual(self.syncfy.link_desde_widget(ID_CRED, self.user), LINK_SYNCFY)
+        self.assertEqual(self.syncfy.link_desde_widget(f'otro-usuario:{ID_CRED}', self.user), LINK_SYNCFY)   # no se cuela otro id_user
+        with self.assertRaises(ErrorProveedor):
+            self.syncfy.link_desde_widget('', self.user)
+        with self.assertRaises(ErrorProveedor):
+            self.syncfy.cuentas('sin-dos-puntos')
+
+    def test_cuentas_con_sesion_bearer_y_tipos(self):
+        cuentas = self.syncfy.cuentas(LINK_SYNCFY)
+        self.assertEqual([c.id for c in cuentas], ['sf-cheques', 'sf-oro', 'sf-ahorro'])      # la deshabilitada no
+        self.assertEqual([c.categoria for c in cuentas], ['CHECKING_ACCOUNT', 'CREDIT_CARD', 'SAVINGS_ACCOUNT'])
+        self.assertEqual([c.tipo_cuenta for c in cuentas], ['DEBITO', 'CREDITO', 'AHORRO'])
+        self.assertEqual((cuentas[0].nombre, cuentas[0].numero, cuentas[0].saldo, cuentas[0].institucion),
+                         ('ACME Checking', '00001234', D('1099'), 'Acme Bank'))
+        self.assertEqual(self.sesion.rutas(), [('POST', '/v1/sessions'), ('GET', '/v1/accounts')])   # sin tocar /users: el id_user viene en el link
+        _, _, kwargs = self.sesion.llamadas[-1]
+        self.assertEqual(kwargs['headers']['Authorization'], 'Bearer tok-sesion')
+        self.assertEqual(kwargs['params']['id_credential'], ID_CRED)
+
+    def test_movimientos_signo_fechas_pendientes_y_borrados(self):
+        filas = self.syncfy.movimientos(LINK_SYNCFY, hace(30), self.mapeo)
+        self.assertEqual(len(filas), N_SYNCFY)
+        self.assertEqual([f['fecha'] for f in filas], sorted(f['fecha'] for f in filas))
+        por_banco = {f['banco']: f for f in filas}
+        uber = por_banco['DLO*UBER RIDE CIUDAD DE MEX']
+        self.assertEqual((uber['tipo'], uber['origen'], uber['categoria'], uber['monto'], uber['entra'], uber['nota'], uber['fecha']),
+                         ('GASTO', 'Acme Cheques', 'Gastos varios', D('168.88'), False, NOTA_SIN_CATEGORIA, hace(2)))
+        nomina = por_banco['ABONO NOMINA EMPRESA SA']
+        self.assertEqual((nomina['tipo'], nomina['destino'], nomina['monto']), ('INGRESO', 'Acme Cheques', D('23827.49')))
+        pago = por_banco['PAGO TARJETA']
+        self.assertEqual((pago['tipo'], pago['origen'], pago['destino'], pago['categoria'], pago['nota']),
+                         ('TRANSFERENCIA', '', 'Acme Oro', 'Deudas', NOTA_PAGO_TARJETA))
+        rara = por_banco['TIENDA RARA']
+        self.assertIn('pendiente', rara['nota'])
+        self.assertNotIn('_orden', rara)
+        self.assertNotIn('INTERESES', por_banco)
+        self.assertNotIn('BORRADA', por_banco)
+        self.assertNotIn('VIEJA', por_banco)
+        # Pidió refrescar la credencial (sin 2FA) y las transacciones del periodo, todo con la sesión del usuario
+        self.assertEqual(self.sesion.rutas(), [('POST', '/v1/sessions'), ('GET', '/v1/credentials'),
+                                               ('PUT', f'/v1/credentials/{ID_CRED}/pulls'), ('GET', '/v1/transactions')])
+        params = self.sesion.llamadas[-1][2]['params']
+        self.assertEqual((params['id_credential'], params['dt_transaction_from'], params['skip']), (ID_CRED, ts_sf(hace(30), 0), 0))
+        self.assertEqual(datetime.fromtimestamp(params['dt_transaction_to'], tz=ZONA_BANCOS).date(), HOY)
+
+    def test_pagina_y_no_refresca_credenciales_con_token(self):
+        with patch('finanzas.bancos.syncfy.POR_PAGINA', 3):
+            filas = self.syncfy.movimientos(LINK_SYNCFY, hace(30), self.mapeo)
+        self.assertEqual(len(filas), N_SYNCFY)
+        self.assertEqual(self.sesion.rutas().count(('GET', '/v1/transactions')), 3)     # 8 movimientos de 3 en 3
+        sesion = SesionFalsa(respuestas_syncfy(twofa=1), host='syncfy.com')
+        syncfy_falso(sesion)().movimientos(LINK_SYNCFY, hace(30), self.mapeo)
+        self.assertNotIn(('PUT', f'/v1/credentials/{ID_CRED}/pulls'), sesion.rutas())
+
+    def test_si_la_sesion_caduca_abre_otra_y_reintenta(self):
+        intentos = []
+
+        def cuentas(url, kwargs):
+            intentos.append(kwargs['headers']['Authorization'])
+            if len(intentos) == 1:
+                return (401, {'code': 401, 'status': False, 'message': 'Unauthorized', 'errors': None, 'response': None})
+            return sobre(CUENTAS_SYNCFY)
+
+        respuestas = respuestas_syncfy()
+        respuestas[('GET', '/v1/accounts')] = cuentas
+        sesion = SesionFalsa(respuestas, host='syncfy.com')
+        self.assertEqual(len(syncfy_falso(sesion)().cuentas(LINK_SYNCFY)), 3)
+        self.assertEqual(sesion.rutas(), [('POST', '/v1/sessions'), ('GET', '/v1/accounts'), ('POST', '/v1/sessions'), ('GET', '/v1/accounts')])
+
+    def test_errores_de_syncfy_se_traducen_y_refrescar_no_detiene(self):
+        respuestas = respuestas_syncfy()
+        respuestas[('GET', '/v1/credentials')] = (500, {'code': 500, 'status': False, 'message': 'Internal Server Error'})
+        respuestas[('GET', '/v1/accounts')] = (200, {'code': 400, 'status': False, 'message': 'Bad Request',
+                                                     'errors': [{'message': 'id_credential inválido'}], 'response': None})
+        sesion = SesionFalsa(respuestas, host='syncfy.com')
+        s = syncfy_falso(sesion)()
+        self.assertEqual(len(s.movimientos(LINK_SYNCFY, hace(30), self.mapeo)), N_SYNCFY)    # el refresco falló y siguió
+        with self.assertRaisesMessage(ErrorProveedor, 'id_credential inválido'):
+            s.cuentas(LINK_SYNCFY)
+        respuestas[('POST', '/v1/sessions')] = (401, {'code': 401, 'status': False, 'message': 'Unauthorized'})
+        with self.assertRaisesMessage(ErrorProveedor, 'SYNCFY_API_KEY'):
+            syncfy_falso(sesion)().cuentas(LINK_SYNCFY)
+        respuestas[('POST', '/v1/sessions')] = (402, {'code': 402, 'status': False, 'message': 'Payment Required'})
+        with self.assertRaisesMessage(ErrorProveedor, '402'):
+            syncfy_falso(sesion)().cuentas(LINK_SYNCFY)
+
+    def test_instituciones_y_eliminar_link(self):
+        instituciones = self.syncfy.instituciones()
+        self.assertEqual([(i.id, i.nombre, i.tipo) for i in instituciones],
+                         [('site-normal', 'Acme Bank · Normal', 'bank'), ('site-token', 'Acme Bank · Token', 'bank'), ('site-sat', 'SAT', 'other')])
+        self.syncfy.eliminar_link(LINK_SYNCFY)
+        self.assertEqual(self.sesion.rutas()[-1], ('DELETE', f'/v1/credentials/{ID_CRED}'))
+        self.assertEqual(self.sesion.llamadas[-1][2]['headers']['Authorization'], 'Bearer tok-sesion')
+        sesion = SesionFalsa({('GET', '/v1/users'): sobre([])}, host='syncfy.com')
+        self.assertEqual(syncfy_falso(sesion)().instituciones(), [])                      # sin usuarios no hay sesión para el catálogo
+
+
+class VistasSyncfyTest(BaseSyncfy):
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.user)
+
+    def test_conectar_abre_el_widget_de_syncfy(self):
+        r = self.client.get(reverse('conectar_banco'))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'id="widget"')
+        self.assertContains(r, 'data-token="tok-sesion"')
+        self.assertContains(r, 'data-sandbox="1"')
+        self.assertContains(r, 'syncfy-authentication-widget.js')
+        self.assertContains(r, 'bancos_conectar_syncfy.js')
+        self.assertContains(r, 'name="institucion_nombre"')
+        self.assertContains(r, '89704371')                          # credenciales de prueba del sandbox
+        self.assertNotContains(r, 'belvo-widget')
+
+    def test_post_del_widget_crea_la_conexion_con_el_link_compuesto(self):
+        r = self.client.post(reverse('conectar_banco'), {'link_id': ID_CRED, 'institucion': 'site-normal',
+                                                         'institucion_nombre': 'Acme Bank · Normal'})
+        conexion = ConexionBancaria.objects.get(propietario=self.user)
+        self.assertRedirects(r, reverse('mapear_cuentas_banco', args=[conexion.id]))
+        self.assertEqual((conexion.proveedor, conexion.link_id, conexion.institucion, conexion.institucion_nombre),
+                         ('syncfy', LINK_SYNCFY, 'site-normal', 'Acme Bank · Normal'))
+        self.assertEqual(conexion.cuentas.count(), 3)
+        self.assertNotIn(('GET', '/v1/catalogues/organizations/sites'), self.sesion.rutas())   # el nombre vino del widget
+
+    def test_post_sin_nombre_lo_busca_en_el_catalogo(self):
+        self.client.post(reverse('conectar_banco'), {'link_id': ID_CRED, 'institucion': 'site-token'})
+        self.assertEqual(ConexionBancaria.objects.get().institucion_nombre, 'Acme Bank · Token')
+
+    def test_bancos_conectados_avisa_sandbox_o_variables(self):
+        r = self.client.get(reverse('bancos_conectados'))
+        self.assertContains(r, 'Modo sandbox de Syncfy')
+        sesion = SesionFalsa({}, host='syncfy.com')
+        with patch.dict(bancos.PROVEEDORES, {'syncfy': syncfy_falso(sesion, api_key='')}):
+            r = self.client.get(reverse('bancos_conectados'))
+            self.assertContains(r, 'Falta configurar')
+            self.assertContains(r, 'SYNCFY_API_KEY')
+            self.assertNotContains(r, reverse('conectar_banco'))
+            r = self.client.get(reverse('conectar_banco'))
+            self.assertRedirects(r, reverse('bancos_conectados'))
+        self.assertEqual(sesion.llamadas, [])
+
+    def test_sincronizar_revisar_guardar_y_repetir(self):
+        conexion = self.conexion_lista()
+        r = self.client.post(reverse('sincronizar_banco', args=[conexion.id]))
+        self.assertEqual(r.status_code, 200)
+        self.assertTemplateUsed(r, 'subir_csv_revisar.html')
+        self.assertContains(r, 'Acme Bank · Normal vía Syncfy')
+        self.assertEqual((r.context['nuevos'], r.context['repetidos'], r.context['por_revisar']), (N_SYNCFY, 0, N_SYNCFY))
+        pendiente = self.client.session['csv_pendiente']
+        datos = {'fila': [str(i) for i in range(N_SYNCFY)]}
+        for i, f in enumerate(pendiente['filas']):
+            datos[f'desc_{i}'], datos[f'cat_{i}'] = f['descripcion'], f['categoria']
+            if f['descripcion'] == 'DLO*UBER RIDE CIUDAD DE MEX':
+                datos[f'desc_{i}'], datos[f'cat_{i}'] = 'Uber', 'Transporte'
+        r = self.client.post(reverse('confirmar_csv'), datos)
+        self.assertEqual(r.status_code, 302)
+        self.assertEqual(registro_transacciones.objects.filter(propietario=self.user).count(), N_SYNCFY)
+        uber = registro_transacciones.objects.get(descripcion='Uber')
+        self.assertEqual((uber.tipo, uber.origen, uber.categoria, uber.monto), ('GASTO', self.cheques, 'Transporte', D('168.88')))
+        self.assertTrue(AliasComercio.objects.filter(propietario=self.user, texto_banco='DLO*UBER RIDE CIUDAD DE MEX', descripcion='Uber').exists())
+        self.assertEqual(self.cheques.saldo(), D('10000') + D('23827.49') - D('168.88') - D('99.5'))
+        conexion.refresh_from_db()
+        self.assertIsNotNone(conexion.ultima_sincronizacion)
+        # Otra vez: todo repetido y desmarcado; aunque se guarde, no duplica
+        r = self.client.post(reverse('sincronizar_banco', args=[conexion.id]), {'desde': hace(30).isoformat()})
+        self.assertEqual((r.context['nuevos'], r.context['repetidos']), (0, N_SYNCFY))
+        self.assertTrue(all(not reng['marcar'] for reng in r.context['renglones']))
+        self.client.post(reverse('confirmar_csv'), {'fila': [str(i) for i in range(N_SYNCFY)]})
+        self.assertEqual(registro_transacciones.objects.filter(propietario=self.user).count(), N_SYNCFY)
+
+    def test_desvincular_borra_la_credencial_en_syncfy(self):
+        conexion = self.conexion_lista()
+        r = self.client.post(reverse('desvincular_banco', args=[conexion.id]))
+        self.assertRedirects(r, reverse('bancos_conectados'))
+        self.assertFalse(ConexionBancaria.objects.filter(id=conexion.id).exists())
+        self.assertEqual(self.sesion.rutas()[-1], ('DELETE', f'/v1/credentials/{ID_CRED}'))
+
+    def test_command_sincronizar_bancos_con_syncfy(self):
+        self.conexion_lista()
+        salida = StringIO()
+        call_command('sincronizar_bancos', '--usuario', 'mau', stdout=salida)
+        self.assertIn(f'Total guardados: {N_SYNCFY}', salida.getvalue())
+        self.assertEqual(registro_transacciones.objects.filter(propietario=self.user).count(), N_SYNCFY)
+        call_command('sincronizar_bancos', '--usuario', 'mau', '--desde', hace(30).isoformat(), stdout=salida)
+        self.assertIn('Total guardados: 0', salida.getvalue())
+        self.assertEqual(registro_transacciones.objects.filter(propietario=self.user).count(), N_SYNCFY)

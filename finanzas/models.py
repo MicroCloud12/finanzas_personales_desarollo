@@ -1142,4 +1142,4 @@ class AliasComercio(models.Model):
 
 
 # Conexión bancaria (Belvo…): modelos en finanzas/bancos/models.py; se importan aquí para que Django los registre.
-from .bancos.models import ConexionBancaria, CuentaVinculada  # noqa: E402,F401
+from .bancos.models import ConexionBancaria, CuentaVinculada, UsuarioProveedor  # noqa: E402,F401

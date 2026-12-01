@@ -2,6 +2,12 @@
 {% load static %}
 {% block title %}Conectar banco | Finanzas Personales{% endblock %}
 
+{% block head_extra %}
+{% if proveedor.nombre == 'syncfy' %}
+<link rel="stylesheet" href="https://syncfy.com/widget/v3/syncfy-authentication-widget.css">
+{% endif %}
+{% endblock %}
+
 {% block content %}
 <div class="max-w-3xl mx-auto">
     {% url 'bancos_conectados' as url_volver %}
@@ -15,13 +21,24 @@
         </p>
         {% if es_sandbox %}
         <p class="mt-3 text-xs text-sky-800 bg-sky-50 border border-sky-200 rounded-xl px-4 py-2">
+            {% if proveedor.nombre == 'syncfy' %}
+            Sandbox: elige un sitio de prueba (p. ej. <span class="font-semibold">Normal</span> con usuario
+            <span class="font-mono">test</span> y contraseña <span class="font-mono">test</span>; el sitio
+            <span class="font-semibold">Token</span> simula un banco con token, el de prueba es
+            <span class="font-mono">89704371</span>). Ver README, sección "Conexión bancaria".
+            {% else %}
             Sandbox: elige un banco ficticio (p. ej. <span class="font-semibold">Erebor</span>) y usa las credenciales de
             prueba de la documentación de Belvo (ver README, sección "Conexión bancaria").
+            {% endif %}
         </p>
         {% endif %}
 
-        {# Aquí dibuja el widget de Belvo; el token viene de la vista y caduca pronto #}
+        {# Aquí dibuja el widget del proveedor; el token viene de la vista y caduca pronto #}
+        {% if proveedor.nombre == 'syncfy' %}
+        <div id="widget" data-token="{{ token }}" data-sandbox="{% if es_sandbox %}1{% else %}0{% endif %}" class="mt-6 min-h-[32rem]"></div>
+        {% else %}
         <div id="belvo" data-token="{{ token }}" class="mt-6 min-h-[32rem]"></div>
+        {% endif %}
 
         <p id="aviso-salida" class="hidden mt-4 text-sm text-amber-800">
             Cerraste la ventana sin terminar.
@@ -39,12 +56,18 @@
             {% csrf_token %}
             <input type="hidden" name="link_id" value="">
             <input type="hidden" name="institucion" value="">
+            <input type="hidden" name="institucion_nombre" value="">
         </form>
     </div>
 </div>
 {% endblock %}
 
 {% block javascript %}
+{% if proveedor.nombre == 'syncfy' %}
+<script src="https://syncfy.com/widget/v3/syncfy-authentication-widget.js"></script>
+<script defer src="{% static 'js/bancos_conectar_syncfy.js' %}"></script>
+{% else %}
 <script defer src="https://cdn.belvo.io/belvo-widget-1-stable.js"></script>
 <script defer src="{% static 'js/bancos_conectar.js' %}"></script>
+{% endif %}
 {% endblock javascript %}
