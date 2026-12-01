@@ -1,0 +1,137 @@
+{% extends 'base.html' %}
+{% load humanize %}
+{% block title %}Bancos conectados | Finanzas Personales{% endblock %}
+
+{% block content %}
+<div class="max-w-5xl mx-auto">
+
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 sm:mb-8">
+        <div>
+            <h1 class="text-2xl sm:text-3xl font-bold text-gray-900 font-display">Bancos conectados</h1>
+            <p class="mt-1 text-sm text-gray-500">
+                Trae tus movimientos directo del banco, sin archivo. Es una opción aparte de Subir CSV: lo que llega se
+                revisa en la misma pantalla y nada se guarda hasta que lo confirmes.
+            </p>
+        </div>
+        <div class="flex flex-col sm:flex-row gap-2.5 sm:gap-3">
+            <a href="{% url 'lista_transacciones' %}"
+               class="inline-flex justify-center items-center px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-xl text-gray-700 bg-white hover:bg-gray-50 transition-colors">
+                Volver a Transacciones
+            </a>
+            {% if configurado %}
+            <a href="{% url 'conectar_banco' %}"
+               class="inline-flex justify-center items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-xl text-white bg-indigo-600 hover:bg-indigo-700 transition-colors">
+                <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"></path>
+                </svg>
+                Conectar banco
+            </a>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if not configurado %}
+    <div class="mb-6 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900">
+        <p class="font-bold">Falta configurar el proveedor ({{ proveedor.etiqueta }}).</p>
+        <p class="mt-1">Pon <code>BELVO_SECRET_ID</code> y <code>BELVO_SECRET_PASSWORD</code> en las variables de entorno
+            (ver la sección "Conexión bancaria" del README). Mientras, Subir CSV sigue funcionando igual.</p>
+    </div>
+    {% elif es_sandbox %}
+    <div class="mb-6 rounded-2xl border border-sky-200 bg-sky-50 px-5 py-4 text-sm text-sky-900">
+        <p><span class="font-bold">Modo sandbox de {{ proveedor.etiqueta }}:</span> los bancos son ficticios (Erebor, Gringotts…)
+            y los movimientos son de prueba. Para bancos reales cambia <code>BELVO_URL</code> y las llaves al ambiente de producción.</p>
+    </div>
+    {% endif %}
+
+    {% for c in conexiones %}
+    <div class="bg-white rounded-[1.5rem] shadow-sm border border-gray-100 overflow-hidden mb-6">
+        <div class="p-5 sm:p-6 border-b border-gray-100 bg-gray-50/50 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div>
+                <h3 class="font-bold text-lg text-gray-800">
+                    {{ c.nombre_banco }}
+                    <span class="text-sm font-normal text-gray-400">vía {{ c.etiqueta_proveedor }} · #{{ c.id }}</span>
+                </h3>
+                <p class="text-xs text-gray-500 mt-1">
+                    {% if c.estado == 'ERROR' %}
+                    <span class="inline-flex px-2 py-0.5 rounded-full font-bold bg-red-100 text-red-800">Con error</span>
+                    <span class="text-red-700">{{ c.ultimo_error }}</span>
+                    {% else %}
+                    <span class="inline-flex px-2 py-0.5 rounded-full font-bold bg-green-100 text-green-800">Activa</span>
+                    {% endif %}
+                    · {% if c.ultima_sincronizacion %}última sincronización {{ c.ultima_sincronizacion|naturaltime }}{% else %}sin sincronizar todavía{% endif %}
+                    · vinculado el {{ c.creada|date:"d/m/Y" }}
+                </p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <form method="POST" action="{% url 'sincronizar_banco' c.id %}" class="flex items-center gap-2">
+                    {% csrf_token %}
+                    <label class="text-xs text-gray-500 inline-flex items-center gap-1">desde
+                        <input type="date" name="desde" value="{{ c.desde_sugerido|date:'Y-m-d' }}" max="{{ hoy|date:'Y-m-d' }}"
+                               class="px-2 py-1 border border-gray-300 rounded-lg text-xs text-gray-700">
+                    </label>
+                    <button type="submit"
+                            title="Trae los movimientos desde esa fecha y los muestra para revisar; lo que ya tengas registrado llega desmarcado"
+                            class="inline-flex items-center px-3 py-1.5 border border-transparent shadow-sm text-sm font-medium rounded-xl text-white bg-green-600 hover:bg-green-700 transition-colors">
+                        Sincronizar
+                    </button>
+                </form>
+                <a href="{% url 'mapear_cuentas_banco' c.id %}"
+                   class="inline-flex items-center px-3 py-1.5 border border-gray-300 shadow-sm text-sm font-medium rounded-xl text-gray-700 bg-white hover:bg-gray-50 transition-colors">
+                    Cuentas{% if c.sin_mapear %} <span class="ml-1 text-amber-700">({{ c.sin_mapear }} sin ligar)</span>{% endif %}
+                </a>
+                <form method="POST" action="{% url 'desvincular_banco' c.id %}"
+                      onsubmit="return confirm('¿Desvincular {{ c.nombre_banco|escapejs }}? Los movimientos que ya importaste se conservan.');">
+                    {% csrf_token %}
+                    <button type="submit"
+                            class="inline-flex items-center px-3 py-1.5 text-sm font-medium rounded-xl text-red-600 hover:bg-red-50 transition-colors">
+                        Desvincular
+                    </button>
+                </form>
+            </div>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="min-w-full leading-normal">
+                <thead>
+                    <tr class="border-b border-gray-100 bg-gray-50/50 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                        <th class="px-4 py-3">Cuenta en el banco</th>
+                        <th class="px-4 py-3">Tipo</th>
+                        <th class="px-4 py-3">Se importa a</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100">
+                    {% for cv in c.cuentas_lista %}
+                    <tr>
+                        <td class="px-4 py-3 text-sm text-gray-900 font-medium">
+                            {{ cv.nombre }}{% if cv.numero %} <span class="text-gray-400 font-normal">{{ cv.numero }}</span>{% endif %}
+                        </td>
+                        <td class="px-4 py-3 text-sm text-gray-600">{{ cv.categoria|default:"—" }}</td>
+                        <td class="px-4 py-3 text-sm">
+                            {% if cv.cuenta %}<span class="text-emerald-700 font-semibold">{{ cv.cuenta.nombre }}</span>
+                            {% else %}<span class="text-amber-700">sin ligar: no se importa</span>{% endif %}
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="3" class="px-6 py-8 text-center text-sm text-gray-500">
+                            El banco no reportó cuentas.
+                            <a href="{% url 'mapear_cuentas_banco' c.id %}" class="text-indigo-600 underline">Volver a intentarlo</a>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% empty %}
+    <div class="bg-white rounded-[1.5rem] shadow-sm border border-gray-100 p-10 text-center">
+        {% include 'partials/_vacio.html' with mensaje="Todavía no tienes bancos conectados." only %}
+        {% if configurado %}
+        <a href="{% url 'conectar_banco' %}"
+           class="mt-4 inline-flex justify-center items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-xl text-white bg-indigo-600 hover:bg-indigo-700 transition-colors">
+            Conectar banco
+        </a>
+        {% endif %}
+    </div>
+    {% endfor %}
+</div>
+{% endblock %}

@@ -1139,3 +1139,7 @@ class AliasComercio(models.Model):
 
     def __str__(self):
         return f"{self.texto_banco} -> {self.descripcion}" + (f" ({self.categoria})" if self.categoria else "")
+
+
+# Conexión bancaria (Belvo…): modelos en finanzas/bancos/models.py; se importan aquí para que Django los registre.
+from .bancos.models import ConexionBancaria, CuentaVinculada  # noqa: E402,F401

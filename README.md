@@ -125,6 +125,67 @@ python manage.py conciliar_saldos --usuario <username> --set "BANAMEX ORO=8023.5
 python manage.py estado_financiero --usuario <username> --mes 2026-10
 ```
 
+## Conexión bancaria (Belvo, sandbox)
+
+Opción **aparte** de Subir CSV (ese flujo no cambia): en el menú, **Bancos conectados** vincula un banco
+a través de [Belvo](https://developers.belvo.com), un agregador con consentimiento del usuario: las
+credenciales del banco se capturan en el widget de Belvo y nunca pasan por la app, que solo recibe un
+`link_id` (se guarda cifrado) con el que pide cuentas y movimientos por API. Lo que llega recorre el mismo
+camino que un CSV: alias, historial, detección de duplicados, la pantalla **Revisar antes de guardar** y
+el mismo botón Guardar (`confirmar_csv`). El código vive en `finanzas/bancos/` detrás de la interfaz
+`ProveedorBancario` (`instituciones`, `crear_token_widget`, `cuentas`, `movimientos`), así que se puede
+agregar otro agregador (Finerio Connect, Syncfy…) sin tocar vistas ni pantallas.
+
+### 1. Llaves de sandbox
+
+1. Crea una cuenta gratuita en https://dashboard.belvo.com y entra al ambiente **Sandbox**.
+2. En **API Keys → Generate new keys** copia el *Secret ID* y el *Secret Password* (el password solo se
+   muestra una vez).
+3. En `.env` (con Docker: en el `.env` del servidor y `docker compose up -d web`):
+
+```
+BELVO_SECRET_ID=<secret id>
+BELVO_SECRET_PASSWORD=<secret password>
+BELVO_URL=https://sandbox.belvo.com
+```
+
+4. Aplica la migración (crea `ConexionBancaria` y `CuentaVinculada`):
+
+```bash
+python manage.py migrate finanzas
+```
+
+Sin llaves, la pantalla lo avisa y Subir CSV sigue funcionando igual.
+
+### 2. Probar con los bancos ficticios
+
+1. **Bancos conectados → Conectar banco** abre el Belvo Connect Widget. Elige un banco de prueba (p. ej.
+   **Erebor**, `erebor_mx_retail`) y usa las credenciales de prueba del sandbox que lista la documentación
+   de Belvo (al escribir esto: usuario `bnk100`, contraseña `full`; hay otras para simular MFA o errores).
+2. Al terminar, el widget regresa el `link_id`: la app guarda la conexión y trae sus cuentas. En
+   **Cuentas** indica a cuál de tus cuentas de Mis Tarjetas corresponde cada una, crea una nueva con ese
+   nombre, o déjala en "No importar".
+3. **Sincronizar** trae los movimientos desde la última sincronización (90 días la primera vez; la fecha
+   se puede cambiar) y los muestra en la pantalla de revisión. Lo que parece ya registrado (mismo monto,
+   misma dirección, fecha ±3 días) llega desmarcado, igual que con un CSV.
+4. Volver a sincronizar no duplica: la pantalla marca los repetidos y `importar` omite lo que ya está.
+
+Por terminal, sin pantalla (guarda solo lo que no parece ya registrado):
+
+```bash
+python manage.py sincronizar_bancos --usuario <username>                                 # todas sus conexiones
+python manage.py sincronizar_bancos --usuario <username> --desde 2026-11-01 --conexion 3  # una, desde una fecha
+python manage.py sincronizar_bancos --usuario <username> --solo-ver                      # muestra sin guardar
+```
+
+Cómo se leen los movimientos de Belvo: `OUTFLOW` es un gasto que sale de la cuenta ligada; `INFLOW` es un
+ingreso a ella, salvo en tarjetas y préstamos, donde es un pago a la tarjeta (transferencia hacia ella sin
+origen, para que lo completes en la revisión). La categoría de Belvo se traduce a las de la app
+(`CATEGORIAS` en `finanzas/bancos/belvo.py`); lo que no reconoce llega con nota "Revisar" para que el
+historial o tú lo completen, y lo que corrijas en pantalla se aprende como alias, igual que con el CSV.
+
+Pruebas (HTTP simulado, sin red): `python manage.py test finanzas.tests_bancos --settings=test_settings`.
+
 ## Suscripción y cuenta (Mi Perfil)
 
 - **Cancelar suscripción**: `POST /suscripcion/cancelar/` cancela el *preapproval* en Mercado Pago

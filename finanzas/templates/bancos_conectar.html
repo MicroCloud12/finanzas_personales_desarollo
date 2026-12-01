@@ -1,0 +1,50 @@
+{% extends 'base.html' %}
+{% load static %}
+{% block title %}Conectar banco | Finanzas Personales{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl mx-auto">
+    {% url 'bancos_conectados' as url_volver %}
+    {% include 'partials/_boton_volver.html' with url=url_volver texto="Volver a Bancos conectados" only %}
+
+    <div class="bg-white rounded-[1.5rem] shadow-sm border border-gray-100 p-5 sm:p-8">
+        <h1 class="text-2xl sm:text-3xl font-bold text-gray-900 font-display">Conectar banco</h1>
+        <p class="mt-1 text-sm text-gray-500">
+            Elige tu banco e inicia sesión en la ventana de {{ proveedor.etiqueta }}. Tus credenciales se capturan ahí:
+            esta app nunca las ve ni las guarda; solo recibe un identificador con el que pide cuentas y movimientos.
+        </p>
+        {% if es_sandbox %}
+        <p class="mt-3 text-xs text-sky-800 bg-sky-50 border border-sky-200 rounded-xl px-4 py-2">
+            Sandbox: elige un banco ficticio (p. ej. <span class="font-semibold">Erebor</span>) y usa las credenciales de
+            prueba de la documentación de Belvo (ver README, sección "Conexión bancaria").
+        </p>
+        {% endif %}
+
+        {# Aquí dibuja el widget de Belvo; el token viene de la vista y caduca pronto #}
+        <div id="belvo" data-token="{{ token }}" class="mt-6 min-h-[32rem]"></div>
+
+        <p id="aviso-salida" class="hidden mt-4 text-sm text-amber-800">
+            Cerraste la ventana sin terminar.
+            <a href="{% url 'conectar_banco' %}" class="underline font-semibold">Volver a abrirla</a> o
+            <a href="{% url 'bancos_conectados' %}" class="underline">regresar</a>.
+        </p>
+        <p id="aviso-error" class="hidden mt-4 text-sm text-red-700">
+            No se pudo abrir el conector de {{ proveedor.etiqueta }} (¿sin internet, lo bloqueó el navegador o el token caducó?).
+            <a href="{% url 'conectar_banco' %}" class="underline font-semibold">Reintentar</a>.
+            <span id="aviso-error-detalle" class="block mt-1 text-xs text-red-500"></span>
+        </p>
+
+        {# El widget llena y envía este formulario al terminar #}
+        <form id="form-link" method="POST" action="{% url 'conectar_banco' %}" class="hidden">
+            {% csrf_token %}
+            <input type="hidden" name="link_id" value="">
+            <input type="hidden" name="institucion" value="">
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block javascript %}
+<script defer src="https://cdn.belvo.io/belvo-widget-1-stable.js"></script>
+<script defer src="{% static 'js/bancos_conectar.js' %}"></script>
+{% endblock javascript %}

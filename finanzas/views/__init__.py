@@ -10,3 +10,4 @@ from .facturacion import *
 from .presupuesto import *
 from .resumen import *
 from .estados import *
+from .bancos import *

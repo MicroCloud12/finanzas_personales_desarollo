@@ -1,0 +1,75 @@
+{% extends 'base.html' %}
+{% block title %}Cuentas de {{ conexion.nombre_banco }} | Finanzas Personales{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto">
+    {% url 'bancos_conectados' as url_volver %}
+    {% include 'partials/_boton_volver.html' with url=url_volver texto="Volver a Bancos conectados" only %}
+
+    <div class="bg-white rounded-[1.5rem] shadow-sm border border-gray-100 overflow-hidden">
+        <div class="p-5 sm:p-8 border-b border-gray-100">
+            <h1 class="text-2xl sm:text-3xl font-bold text-gray-900 font-display">Cuentas de {{ conexion.nombre_banco }}</h1>
+            <p class="mt-1 text-sm text-gray-500">
+                Dime a cuál de tus cuentas de Mis Tarjetas corresponde cada cuenta que reporta el banco: sus movimientos
+                se importarán a esa cuenta. Las que dejes en "No importar" se ignoran.
+            </p>
+        </div>
+
+        <form method="POST" class="p-5 sm:p-8 space-y-6">
+            {% csrf_token %}
+            <div class="overflow-x-auto">
+                <table class="min-w-full leading-normal">
+                    <thead>
+                        <tr class="border-b border-gray-100 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                            <th class="px-4 py-3">Cuenta en el banco</th>
+                            <th class="px-4 py-3">Tipo</th>
+                            <th class="px-4 py-3">Se importa a</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100">
+                        {% for cv in cuentas_vinculadas %}
+                        <tr>
+                            <td class="px-4 py-4 text-sm font-medium text-gray-900">
+                                {{ cv.nombre }}
+                                {% if cv.numero %}<span class="text-gray-400 font-normal">{{ cv.numero }}</span>{% endif %}
+                                <span class="block text-[11px] text-gray-400">{{ cv.moneda }}</span>
+                            </td>
+                            <td class="px-4 py-4 text-sm text-gray-600">{{ cv.categoria|default:"—" }}</td>
+                            <td class="px-4 py-4">
+                                <select name="cuenta_{{ cv.id }}"
+                                        class="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm text-gray-800 bg-white focus:border-indigo-400 focus:outline-none">
+                                    <option value="">No importar</option>
+                                    <option value="nueva" {% if not cv.cuenta_id and not cuentas_usuario %}selected{% endif %}>
+                                        Crear cuenta nueva "{{ cv.nombre }}" ({{ cv.tipo_sugerido_nombre }})
+                                    </option>
+                                    {% for cu in cuentas_usuario %}
+                                    <option value="{{ cu.id }}" {% if cv.cuenta_id == cu.id %}selected{% endif %}>{{ cu.nombre }} · {{ cu.get_tipo_display }}</option>
+                                    {% endfor %}
+                                </select>
+                            </td>
+                        </tr>
+                        {% empty %}
+                        <tr>
+                            <td colspan="3" class="px-6 py-10 text-center text-sm text-gray-500">
+                                El banco no reportó cuentas todavía. Pulsa "Volver a traer cuentas del banco".
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="flex flex-col sm:flex-row gap-3 sm:justify-end">
+                <button type="submit" name="accion" value="actualizar"
+                        class="inline-flex justify-center items-center px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-xl text-gray-700 bg-white hover:bg-gray-50 transition-colors">
+                    Volver a traer cuentas del banco
+                </button>
+                <button type="submit"
+                        class="inline-flex justify-center items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-xl text-white bg-indigo-600 hover:bg-indigo-700 transition-colors">
+                    Guardar
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

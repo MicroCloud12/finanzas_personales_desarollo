@@ -97,4 +97,10 @@ urlpatterns = [
     path('presupuesto/<int:presupuesto_id>/buscar-recibos/', views.buscar_recibos_presupuesto, name='buscar_recibos_presupuesto'),
     path('presupuesto/<int:presupuesto_id>/procesar-recibos-anteriores/', views.procesar_recibos_anteriores_presupuesto, name='procesar_recibos_anteriores_presupuesto'),
     path('presupuesto/<int:presupuesto_id>/predecir-recibo/', views.predecir_recibo_presupuesto, name='predecir_recibo_presupuesto'),
+    # Bancos conectados (Belvo): opción aparte de Subir CSV; reutiliza su pantalla de revisión y confirmar_csv
+    path('bancos/', views.bancos_conectados, name='bancos_conectados'),
+    path('bancos/conectar/', views.conectar_banco, name='conectar_banco'),
+    path('bancos/<int:conexion_id>/cuentas/', views.mapear_cuentas_banco, name='mapear_cuentas_banco'),
+    path('bancos/<int:conexion_id>/sincronizar/', views.sincronizar_banco, name='sincronizar_banco'),
+    path('bancos/<int:conexion_id>/desvincular/', views.desvincular_banco, name='desvincular_banco'),
 ]
