@@ -180,6 +180,8 @@ def coincidencias(usuario, filas, dias=3):
     Cada movimiento registrado solo puede explicar una fila del archivo, y se reparte en dos pasadas:
     primero a la fila que además trae la misma cuenta (un gasto de Santander explica la fila "desde
     Santander", no la de NU del mismo monto), después lo que quede por monto y fecha nada más.
+    Nunca empareja movimientos que para una misma cuenta van en sentido contrario: los 200 que llegaron
+    a NU desde Santander no explican un gasto de 200 que salió de NU ese día.
     Devuelve dicts {'id', 'descripcion', 'monto', 'fecha', 'cuenta', 'tipo', 'destino', 'exacta'}.
     """
     from datetime import timedelta
@@ -195,6 +197,18 @@ def coincidencias(usuario, filas, dias=3):
         cuenta = t.destino if t.tipo == "INGRESO" else t.origen
         return (cuenta.nombre if cuenta else "").strip().upper()
 
+    def flujos(tipo, origen, destino):
+        """({cuentas de las que sale}, {cuentas a las que entra}), en mayúsculas y sin las vacías."""
+        origen, destino = (origen or "").strip().upper(), (destino or "").strip().upper()
+        if tipo == "INGRESO":
+            return set(), {destino or origen} - VACIOS
+        return {origen} - VACIOS, (set() if tipo == "GASTO" else {destino} - VACIOS)
+
+    def contradice(sale_f, entra_f, t):
+        """El registrado mete dinero donde la fila lo saca, o lo saca de donde la fila lo mete."""
+        sale_t, entra_t = flujos(t.tipo, t.origen.nombre if t.origen else "", t.destino.nombre if t.destino else "")
+        return bool(sale_f & entra_t or entra_f & sale_t)
+
     usados = set()
     resultado = [None] * len(filas)
     for misma_cuenta in (True, False):
@@ -203,8 +217,10 @@ def coincidencias(usuario, filas, dias=3):
                 continue
             sale = f["tipo"] != "INGRESO"
             cuenta_f = (f["origen"] if sale else (f["destino"] or f["origen"])).strip().upper()
+            sale_f, entra_f = flujos(f["tipo"], f["origen"], f["destino"])
             candidatos = [t for t in existentes if t.id not in usados and t.monto == f["monto"]
                           and (t.tipo != "INGRESO") == sale and abs((t.fecha - f["fecha"]).days) <= dias
+                          and not contradice(sale_f, entra_f, t)
                           and (not misma_cuenta or cuenta_de(t) == cuenta_f)]
             if not candidatos:
                 continue

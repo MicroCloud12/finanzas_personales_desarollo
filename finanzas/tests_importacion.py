@@ -194,6 +194,19 @@ class CoincidenciasTest(TestCase):
         c = next(c for f, c in zip(filas, iguales) if f['descripcion'] == 'OXXO') if (iguales := coincidencias(self.user, filas)) else None
         self.assertTrue(c['exacta'])
 
+    def test_no_empareja_sentidos_contrarios_para_la_misma_cuenta(self):
+        """Los 200 que llegaron a NU desde Santander no explican un gasto de 200 que salió de NU ese
+        día (ni al revés): pesan lo mismo, pero para NU van en sentido contrario."""
+        nu = Cuenta.objects.create(propietario=self.user, nombre='NU (Debito)', tipo='DEBITO')
+        encabezado = "Usuario;Fecha;Descripcion;Categoria;Monto;Tipo;Cuenta de origen;Cuenta de destino;Nota\n"
+        llegada = self.mov('TRANSFERENCIA', 200, date(2026, 11, 29), 'AMORCITO MADRE', origen=self.santander, destino=nu)
+        filas, _ = leer_csv(encabezado + "mau;29/11/2026;TRANSFERENCIA A MARÍA FERNANDA;Pareja;200.00;gasto;NU (Debito);;\n")
+        self.assertEqual(coincidencias(self.user, filas), [None])      # el gasto de NU es nuevo
+        llegada.delete()
+        self.mov('GASTO', 200, date(2026, 11, 29), 'teamo', origen=nu)
+        filas, _ = leer_csv(encabezado + "mau;29/11/2026;DESDE SANTANDER · AMORCITO;Transferencia;200.00;transferencia;Santander;NU (Debito);\n")
+        self.assertEqual(coincidencias(self.user, filas), [None])      # y la llegada a NU tampoco es ese gasto
+
 
 class BotonSubirCsvTest(TestCase):
     def setUp(self):
