@@ -39,9 +39,9 @@
     {% elif es_sandbox %}
     <div class="mb-6 rounded-2xl border border-sky-200 bg-sky-50 px-5 py-4 text-sm text-sky-900">
         {% if proveedor.nombre == 'syncfy' %}
-        <p><span class="font-bold">Modo sandbox de Syncfy:</span> los bancos son sitios de prueba (Normal, Token…) con usuario y
-            contraseña <code>test</code>, y los movimientos son ficticios. Para bancos reales pon la API key de producción
-            y <code>SYNCFY_SANDBOX=0</code>.</p>
+        <p><span class="font-bold">Modo sandbox de Syncfy:</span> los bancos son copias simuladas (llevan "(Sandbox)" en el nombre)
+            que solo aceptan usuario y contraseña <code>test</code>; tus datos reales no funcionan y los movimientos son ficticios.
+            Para bancos reales pon la API key de producción y <code>SYNCFY_SANDBOX=0</code>.</p>
         {% else %}
         <p><span class="font-bold">Modo sandbox de {{ proveedor.etiqueta }}:</span> los bancos son ficticios (Erebor, Gringotts…)
             y los movimientos son de prueba. Para bancos reales cambia <code>BELVO_URL</code> y las llaves al ambiente de producción.</p>

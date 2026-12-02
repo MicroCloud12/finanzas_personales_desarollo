@@ -21,7 +21,8 @@ def fecha_desde(conexion, desde=None):
     if desde is not None:
         return desde
     if conexion.ultima_sincronizacion:
-        return timezone.localdate(conexion.ultima_sincronizacion) - timedelta(days=DIAS_MARGEN)
+        # Con el reloj local de la máquina, igual que date.today() en el resto de la app (TIME_ZONE es UTC).
+        return conexion.ultima_sincronizacion.astimezone().date() - timedelta(days=DIAS_MARGEN)
     return date.today() - timedelta(days=DIAS_PRIMERA_VEZ)
 
 

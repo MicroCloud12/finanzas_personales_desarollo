@@ -12,6 +12,14 @@
         if (detalle && error) detalle.textContent = error.longMessage || error.message || String(error);
         mostrar('aviso-error');
     }
+    // El banco (o su copia en sandbox) no aceptó usuario/contraseña: es cosa de los datos, no del conector.
+    function rechazo(credencial, errorJob) {
+        const codigo = (credencial && credencial.code) || (errorJob && errorJob.code);
+        const texto = errorJob && (errorJob.longMessage || errorJob.message);
+        const detalle = document.getElementById('aviso-rechazo-detalle');
+        if (detalle) detalle.textContent = (codigo ? 'Código ' + codigo : '') + (texto ? (codigo ? ': ' : '') + texto : '');
+        mostrar('aviso-rechazo');
+    }
     if (typeof SyncfyWidget === 'undefined') { fallo('No cargó el script del widget de Syncfy.'); return; }
 
     let institucion = '', institucionNombre = '', enviado = false;
@@ -37,7 +45,7 @@
             form.elements.institucion_nombre.value = institucionNombre.slice(0, 100);
             form.submit();
         });
-        widget.on('error', (credencial, errorJob) => fallo(errorJob || 'El banco rechazó la conexión'));
+        widget.on('error', rechazo);
         widget.on('api-error', (estado, errorApi) => fallo(errorApi || ('Error ' + estado + ' de Syncfy')));
         widget.on('socket-error', errorSocket => fallo(errorSocket || 'Se perdió la conexión con Syncfy'));
         widget.on('401', () => fallo('La sesión con Syncfy caducó; vuelve a abrir esta pantalla.'));

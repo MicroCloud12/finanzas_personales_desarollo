@@ -856,7 +856,9 @@ class VistasSyncfyTest(BaseSyncfy):
         self.assertContains(r, 'syncfy-authentication-widget.js')
         self.assertContains(r, 'bancos_conectar_syncfy.js')
         self.assertContains(r, 'name="institucion_nombre"')
-        self.assertContains(r, '89704371')                          # credenciales de prueba del sandbox
+        self.assertContains(r, '(Sandbox)')                         # cómo se reconocen los bancos simulados
+        self.assertContains(r, 'id="aviso-rechazo"')
+        self.assertContains(r, 'solo acepta usuario <span class="font-mono">test</span>')
         self.assertNotContains(r, 'belvo-widget')
 
     def test_post_del_widget_crea_la_conexion_con_el_link_compuesto(self):
@@ -877,7 +879,8 @@ class VistasSyncfyTest(BaseSyncfy):
         r = self.client.get(reverse('bancos_conectados'))
         self.assertContains(r, 'Modo sandbox de Syncfy')
         sesion = SesionFalsa({}, host='syncfy.com')
-        with patch.dict(bancos.PROVEEDORES, {'syncfy': syncfy_falso(sesion, api_key='')}):
+        with patch.dict('os.environ', {'SYNCFY_API_KEY': ''}), \
+             patch.dict(bancos.PROVEEDORES, {'syncfy': syncfy_falso(sesion, api_key='')}):   # sin llave ni en .env
             r = self.client.get(reverse('bancos_conectados'))
             self.assertContains(r, 'Falta configurar')
             self.assertContains(r, 'SYNCFY_API_KEY')

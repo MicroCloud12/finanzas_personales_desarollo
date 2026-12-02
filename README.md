@@ -178,10 +178,12 @@ arma el servidor.
 
 ### 2. Probar con los sitios ficticios de Syncfy
 
-1. **Bancos conectados → Conectar banco** abre el widget de Syncfy. Elige un sitio de prueba: **Normal**
-   (usuario `test`, contraseña `test`) o **Token**, que simula un banco con token como Banamex (usuario
-   `test`, contraseña `test`, token `89704371`). La lista completa está en la documentación de Syncfy,
-   sección *Environments → Sandbox*.
+1. **Bancos conectados → Conectar banco** abre el widget de Syncfy. Con la llave de sandbox el catálogo
+   trae copias simuladas de los bancos mexicanos (Santander México (Sandbox), BBVA México (Sandbox), Banamex
+   México (Sandbox), Banorte IXE (Sandbox), HSBC (Sandbox)…) y un "Acme Bank". Todas aceptan únicamente
+   usuario `test` y contraseña `test`: los datos reales del banco devuelven "no aceptó los datos" (código
+   401 de Syncfy), porque en sandbox nunca se habla con el banco. Las cuentas y movimientos que devuelven
+   son ficticios (p. ej. Cuenta de Cheques, Cuenta de Ahorro y Tarjeta de Crédito).
 2. Al terminar, el widget regresa la credencial: la app guarda la conexión y trae sus cuentas. En
    **Cuentas** indica a cuál de tus cuentas de Mis Tarjetas corresponde cada una, crea una nueva con ese
    nombre, o déjala en "No importar".

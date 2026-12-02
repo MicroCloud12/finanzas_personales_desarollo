@@ -22,10 +22,10 @@
         {% if es_sandbox %}
         <p class="mt-3 text-xs text-sky-800 bg-sky-50 border border-sky-200 rounded-xl px-4 py-2">
             {% if proveedor.nombre == 'syncfy' %}
-            Sandbox: elige un sitio de prueba (p. ej. <span class="font-semibold">Normal</span> con usuario
-            <span class="font-mono">test</span> y contraseña <span class="font-mono">test</span>; el sitio
-            <span class="font-semibold">Token</span> simula un banco con token, el de prueba es
-            <span class="font-mono">89704371</span>). Ver README, sección "Conexión bancaria".
+            Sandbox: los bancos son copias simuladas (llevan "(Sandbox)" en el nombre) y solo aceptan el usuario
+            <span class="font-mono">test</span> con contraseña <span class="font-mono">test</span>; tus datos reales
+            del banco no funcionan aquí. Para bancos reales hace falta la API key de producción
+            (ver README, sección "Conexión bancaria").
             {% else %}
             Sandbox: elige un banco ficticio (p. ej. <span class="font-semibold">Erebor</span>) y usa las credenciales de
             prueba de la documentación de Belvo (ver README, sección "Conexión bancaria").
@@ -44,6 +44,12 @@
             Cerraste la ventana sin terminar.
             <a href="{% url 'conectar_banco' %}" class="underline font-semibold">Volver a abrirla</a> o
             <a href="{% url 'bancos_conectados' %}" class="underline">regresar</a>.
+        </p>
+        <p id="aviso-rechazo" class="hidden mt-4 text-sm text-red-700">
+            El banco no aceptó los datos de acceso{% if es_sandbox and proveedor.nombre == 'syncfy' %}: en sandbox el banco es
+            simulado y solo acepta usuario <span class="font-mono">test</span> y contraseña <span class="font-mono">test</span>{% endif %}.
+            <a href="{% url 'conectar_banco' %}" class="underline font-semibold">Reintentar</a>.
+            <span id="aviso-rechazo-detalle" class="block mt-1 text-xs text-red-500"></span>
         </p>
         <p id="aviso-error" class="hidden mt-4 text-sm text-red-700">
             No se pudo abrir el conector de {{ proveedor.etiqueta }} (¿sin internet, lo bloqueó el navegador o el token caducó?).
