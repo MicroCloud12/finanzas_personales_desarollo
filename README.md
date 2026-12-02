@@ -210,8 +210,13 @@ se aprende como alias, igual que con el CSV. Las fechas son timestamps y se toma
 
 ### 3. Pasar a producción (bancos reales)
 
-1. En el panel de Syncfy copia la API key de **producción** (es distinta de la de sandbox) y en `.env`
-   cámbiala y apaga el modo de prueba:
+1. Producción hay que activarla en Syncfy: según su documentación (pasos "Access the Production
+   Environment" y "Select a Plan"), hay que aceptar su *Service Agreement*, subir el acta constitutiva de
+   la entidad para que la validen y, al terminar la prueba gratuita, elegir un plan. Mientras no esté
+   activada, cualquier API key de la cuenta sigue viendo el ambiente de pruebas: el catálogo solo trae
+   bancos "(Sandbox)" y sitios "Acme Bank", y las credenciales salen con `id_environment`
+   `574894bf7848066d138b4570` (el de los ejemplos de sus docs). Con producción activa, copia la API key de
+   **producción** (es distinta de la de sandbox) y en `.env` cámbiala y apaga el modo de prueba:
 
 ```
 SYNCFY_API_KEY=<api key de producción>
