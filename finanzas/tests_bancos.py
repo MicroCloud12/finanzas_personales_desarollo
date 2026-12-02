@@ -744,6 +744,25 @@ class SyncfyClienteTest(BaseSyncfy):
         self.assertEqual(sesion.rutas(), [('GET', '/v1/users')])
         self.assertEqual(UsuarioProveedor.objects.get().id_externo, ID_USER)
 
+    def test_si_el_usuario_guardado_es_de_otro_ambiente_lo_reinscribe(self):
+        """Al pasar de la API key de sandbox a la de producción, Syncfy contesta 401 "Invalid user" para el
+        id_user guardado: se vuelve a resolver por el id externo y se actualiza el registro."""
+        UsuarioProveedor.objects.create(propietario=self.user, proveedor='syncfy', id_externo='id-sandbox-viejo')
+        respuestas = respuestas_syncfy()
+        respuestas[('POST', '/v1/sessions')] = lambda url, kwargs: (
+            (401, {'code': 401, 'status': False, 'message': 'Invalid user', 'errors': None, 'response': None})
+            if kwargs['json']['id_user'] == 'id-sandbox-viejo' else sobre({'token': 'tok-prod'}))
+        sesion = SesionFalsa(respuestas, host='syncfy.com')
+        token = syncfy_falso(sesion)().crear_token_widget(self.user)
+        self.assertEqual(token, {'access': 'tok-prod', 'id_user': ID_USER})
+        self.assertEqual(sesion.rutas(), [('POST', '/v1/sessions'), ('GET', '/v1/users'), ('POST', '/v1/users'), ('POST', '/v1/sessions')])
+        self.assertEqual(UsuarioProveedor.objects.get(propietario=self.user, proveedor='syncfy').id_externo, ID_USER)
+        self.assertEqual(UsuarioProveedor.objects.count(), 1)
+        # Cualquier otro 401 sin token sigue siendo la API key
+        respuestas[('POST', '/v1/sessions')] = (401, {'code': 401, 'status': False, 'message': 'Unauthorized'})
+        with self.assertRaisesMessage(ErrorProveedor, 'SYNCFY_API_KEY'):
+            syncfy_falso(sesion)().crear_token_widget(self.user)
+
     def test_link_desde_widget_lo_arma_el_servidor(self):
         self.assertEqual(self.syncfy.link_desde_widget(ID_CRED, self.user), LINK_SYNCFY)
         self.assertEqual(self.syncfy.link_desde_widget(f'otro-usuario:{ID_CRED}', self.user), LINK_SYNCFY)   # no se cuela otro id_user

@@ -49,6 +49,10 @@ TIPOS_CUENTA = {
 }
 
 
+class UsuarioDesconocido(ErrorProveedor):
+    """El id_user guardado no existe en el ambiente de la API key actual (sandbox ↔ producción)."""
+
+
 def _zona_mexico():
     """Zona horaria de los bancos mexicanos; si la máquina no tiene la base de zonas (Windows sin
     tzdata) se usa UTC-6 fijo, que es lo que aplica desde que México quitó el horario de verano."""
@@ -104,6 +108,9 @@ class Syncfy(ProveedorBancario):
         if r.status_code == 401:
             if token:
                 raise SesionCaducada("La sesión con Syncfy caducó.")
+            if isinstance(datos, dict) and str(datos.get("message") or "").strip().lower() == "invalid user":
+                raise UsuarioDesconocido("Syncfy no reconoce ese usuario en este ambiente "
+                                         "(pasa al cambiar la API key entre sandbox y producción).")
             raise ErrorProveedor("Syncfy rechazó la API key (SYNCFY_API_KEY); revisa que sea la del ambiente correcto.")
         if r.status_code == 402:
             raise ErrorProveedor("Syncfy respondió 402 (Payment Required): la prueba gratuita terminó o el plan no cubre esta llamada.")
@@ -143,12 +150,13 @@ class Syncfy(ProveedorBancario):
     def _id_externo(usuario):
         return f"finanzas-{usuario.pk}"
 
-    def id_usuario(self, usuario):
+    def id_usuario(self, usuario, renovar=False):
         """id_user de Syncfy del usuario de la app: el guardado en UsuarioProveedor o, la primera vez,
-        el que ya exista en Syncfy con nuestro id externo (p. ej. tras restaurar la base) o uno nuevo."""
+        el que ya exista en Syncfy con nuestro id externo (p. ej. tras restaurar la base) o uno nuevo.
+        Con `renovar` ignora el guardado (era de otro ambiente) y lo vuelve a resolver por el id externo."""
         from .models import UsuarioProveedor
         registro = UsuarioProveedor.objects.filter(propietario=usuario, proveedor=self.nombre).first()
-        if registro is not None:
+        if registro is not None and not renovar:
             return registro.id_externo
         id_externo = self._id_externo(usuario)
         existentes = self._pedir("GET", "/v1/users", params={"id_external": id_externo}) or []
@@ -160,7 +168,11 @@ class Syncfy(ProveedorBancario):
             id_user = datos.get("id_user") if isinstance(datos, dict) else None
         if not id_user:
             raise ErrorProveedor("Syncfy no devolvió el id del usuario.")
-        UsuarioProveedor.objects.create(propietario=usuario, proveedor=self.nombre, id_externo=id_user)
+        if registro is None:
+            UsuarioProveedor.objects.create(propietario=usuario, proveedor=self.nombre, id_externo=id_user)
+        else:
+            registro.id_externo = id_user
+            registro.save(update_fields=["id_externo"])
         return id_user
 
     # ------------------------------------------------------ ProveedorBancario
@@ -190,7 +202,13 @@ class Syncfy(ProveedorBancario):
     def crear_token_widget(self, usuario):
         """Token de sesión del usuario para abrir el widget de Syncfy en su navegador."""
         id_user = self.id_usuario(usuario)
-        return {"access": self._sesion(id_user, nueva=True), "id_user": id_user}
+        try:
+            token = self._sesion(id_user, nueva=True)
+        except UsuarioDesconocido:
+            # El id_user guardado era del otro ambiente (sandbox ↔ producción): se reinscribe con el id externo.
+            id_user = self.id_usuario(usuario, renovar=True)
+            token = self._sesion(id_user, nueva=True)
+        return {"access": token, "id_user": id_user}
 
     def link_desde_widget(self, link_id, usuario):
         """El widget devuelve el id_credential; el link que se guarda lleva delante el id_user del

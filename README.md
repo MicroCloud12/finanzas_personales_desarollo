@@ -208,7 +208,25 @@ ligada y positivo un ingreso a ella, salvo en tarjetas y préstamos, donde es un
 todo llega con nota "Revisar" salvo lo que el historial o los alias completen; lo que corrijas en pantalla
 se aprende como alias, igual que con el CSV. Las fechas son timestamps y se toman en la zona de México.
 
-### 3. Belvo (opcional)
+### 3. Pasar a producción (bancos reales)
+
+1. En el panel de Syncfy copia la API key de **producción** (es distinta de la de sandbox) y en `.env`
+   cámbiala y apaga el modo de prueba:
+
+```
+SYNCFY_API_KEY=<api key de producción>
+SYNCFY_SANDBOX=0
+```
+
+2. Reinicia el servidor (`load_dotenv` solo lee `.env` al arrancar; con Docker `docker compose up -d web`).
+3. Los usuarios de Syncfy son por ambiente: la primera vez que alguien abra **Conectar banco** con la nueva
+   llave, Syncfy contesta 401 "Invalid user" para el `id_user` que se guardó en sandbox y la app lo
+   reinscribe sola con su id externo. Las conexiones hechas en sandbox apuntan a credenciales que no
+   existen en producción: desvincúlalas desde **Bancos conectados** (los movimientos ya importados se quedan).
+4. En el widget aparecen ya los bancos reales; el usuario entra con las credenciales de su banca en
+   línea dentro del widget (esta app nunca las recibe) y, si el banco pide token o código, el widget lo pide ahí.
+
+### 4. Belvo (opcional)
 
 Llaves de **API Keys** del dashboard https://dashboard.belvo.com (el *Secret Password* solo se muestra una
 vez) en `.env`: `BELVO_SECRET_ID`, `BELVO_SECRET_PASSWORD` y `BELVO_URL=https://sandbox.belvo.com`
