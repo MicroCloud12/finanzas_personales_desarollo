@@ -212,11 +212,16 @@ se aprende como alias, igual que con el CSV. Las fechas son timestamps y se toma
 
 1. Producción hay que activarla en Syncfy: según su documentación (pasos "Access the Production
    Environment" y "Select a Plan"), hay que aceptar su *Service Agreement*, subir el acta constitutiva de
-   la entidad para que la validen y, al terminar la prueba gratuita, elegir un plan. Mientras no esté
-   activada, cualquier API key de la cuenta sigue viendo el ambiente de pruebas: el catálogo solo trae
-   bancos "(Sandbox)" y sitios "Acme Bank", y las credenciales salen con `id_environment`
-   `574894bf7848066d138b4570` (el de los ejemplos de sus docs). Con producción activa, copia la API key de
-   **producción** (es distinta de la de sandbox) y en `.env` cámbiala y apaga el modo de prueba:
+   la entidad para que la validen y, al terminar la prueba gratuita, elegir un plan. En el panel de Syncfy
+   no hay un botón "activar producción": la barra superior tiene un selector de ambiente
+   (**Sandbox / Producción**; la URL lleva el id del ambiente, `574894bf7848066d138b4570` es Sandbox y
+   `574894bf7848066d138b4571` Producción) y las API keys que muestra son las del ambiente elegido. El alta de
+   producción se pide a su equipo de ventas (diálogo "Contactar a ventas" del panel o el formulario
+   *Contact sales* de syncfy.com; también atienden por el chat del sitio). Mientras no esté activada, la
+   cuenta sigue viendo el ambiente de pruebas: el catálogo solo trae bancos "(Sandbox)" y sitios "Acme
+   Bank", y las credenciales salen con `id_environment …4570`. `python manage.py syncfy_diagnostico` dice
+   en qué ambiente está la llave del `.env`. Con producción activa, copia la API key de **producción** y en
+   `.env` cámbiala y apaga el modo de prueba:
 
 ```
 SYNCFY_API_KEY=<api key de producción>

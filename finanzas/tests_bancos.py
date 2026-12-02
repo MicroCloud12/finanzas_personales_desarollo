@@ -22,7 +22,7 @@ from .bancos import Belvo, ErrorProveedor, ProveedorNoConfigurado, Syncfy, norma
 from .bancos.base import NOTA_PAGO_TARJETA, NOTA_SIN_CATEGORIA, NOTA_TRANSFERENCIA
 from .bancos.models import ConexionBancaria, CuentaVinculada, UsuarioProveedor
 from .bancos.sincronizacion import fecha_desde, importar_nuevos, registrar_cuentas, traer_movimientos
-from .bancos.syncfy import ZONA_BANCOS
+from .bancos.syncfy import AMBIENTE_PRODUCCION, AMBIENTE_SANDBOX, ZONA_BANCOS
 from .importacion import leer_csv
 from .models import AliasComercio, Cuenta, Deuda, registro_transacciones
 
@@ -630,7 +630,7 @@ MOVIMIENTOS_SYNCFY = [
 N_SYNCFY = 5   # s1, s2, s3, s4, s6
 
 
-def respuestas_syncfy(movimientos=None, cuentas=None, usuario_existente=False, twofa=0):
+def respuestas_syncfy(movimientos=None, cuentas=None, usuario_existente=False, twofa=0, ambiente=AMBIENTE_SANDBOX):
     movimientos = MOVIMIENTOS_SYNCFY if movimientos is None else movimientos
     cuentas = CUENTAS_SYNCFY if cuentas is None else cuentas
 
@@ -650,7 +650,7 @@ def respuestas_syncfy(movimientos=None, cuentas=None, usuario_existente=False, t
         ('POST', '/v1/users'): sobre({'id_user': ID_USER, 'id_external': 'finanzas-1', 'name': 'finanzas-1'}),
         ('POST', '/v1/sessions'): sobre({'token': 'tok-sesion'}),
         ('GET', '/v1/accounts'): sobre(cuentas),
-        ('GET', '/v1/credentials'): sobre([{'id_credential': ID_CRED, 'is_twofa': twofa, 'can_sync': 1}]),
+        ('GET', '/v1/credentials'): sobre([{'id_credential': ID_CRED, 'is_twofa': twofa, 'can_sync': 1, 'id_environment': ambiente}]),
         ('PUT', f'/v1/credentials/{ID_CRED}/pulls'): sobre({'id_credential': ID_CRED, 'id_job': 'job-1'}),
         ('GET', '/v1/transactions'): transacciones,
         ('DELETE', f'/v1/credentials/{ID_CRED}'): sobre(True),
@@ -762,6 +762,34 @@ class SyncfyClienteTest(BaseSyncfy):
         respuestas[('POST', '/v1/sessions')] = (401, {'code': 401, 'status': False, 'message': 'Unauthorized'})
         with self.assertRaisesMessage(ErrorProveedor, 'SYNCFY_API_KEY'):
             syncfy_falso(sesion)().crear_token_widget(self.user)
+
+    def test_diagnostico_distingue_sandbox_de_produccion(self):
+        info = self.syncfy.diagnostico()
+        self.assertEqual((info['usuarios'], info['sitios'], info['sitios_reales'], info['ambiente']), (1, 3, ['SAT'], 'sandbox'))
+        self.assertEqual(info['ambientes'], {AMBIENTE_SANDBOX})
+        sesion = SesionFalsa(respuestas_syncfy(ambiente=AMBIENTE_PRODUCCION), host='syncfy.com')
+        self.assertEqual(syncfy_falso(sesion)().diagnostico()['ambiente'], 'produccion')
+        sesion = SesionFalsa({('GET', '/v1/users'): sobre([])}, host='syncfy.com')      # llave nueva sin usuarios
+        info = syncfy_falso(sesion)().diagnostico()
+        self.assertEqual((info['usuarios'], info['ambiente']), (0, None))
+        self.assertEqual(sesion.rutas(), [('GET', '/v1/users')])
+
+    def test_command_syncfy_diagnostico(self):
+        salida = StringIO()
+        call_command('syncfy_diagnostico', '--usuario', 'mau', stdout=salida)
+        texto = salida.getvalue()
+        self.assertIn("configurada (10 caracteres)", texto)
+        self.assertIn("registrado en Syncfy", texto)
+        self.assertIn("Ambiente: SANDBOX", texto)
+        self.assertIn(('POST', '/v1/users'), self.sesion.rutas())
+        with self.assertRaisesMessage(CommandError, "No existe el usuario"):
+            call_command('syncfy_diagnostico', '--usuario', 'nadie', stdout=StringIO())
+        sesion = SesionFalsa({}, host='syncfy.com')
+        with patch.dict('os.environ', {'SYNCFY_API_KEY': ''}), \
+             patch.dict(bancos.PROVEEDORES, {'syncfy': syncfy_falso(sesion, api_key='')}):
+            with self.assertRaisesMessage(CommandError, "SYNCFY_API_KEY"):
+                call_command('syncfy_diagnostico', stdout=StringIO())
+        self.assertEqual(sesion.llamadas, [])
 
     def test_link_desde_widget_lo_arma_el_servidor(self):
         self.assertEqual(self.syncfy.link_desde_widget(ID_CRED, self.user), LINK_SYNCFY)

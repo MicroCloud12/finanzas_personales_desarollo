@@ -35,7 +35,10 @@ logger = logging.getLogger(__name__)
 URL_API = "https://opendata-api.syncfy.com"
 TIEMPO_ESPERA = 60      # segundos
 POR_PAGINA = 500        # Syncfy pagina con skip/limit
-TIPO_ORGANIZACION_BANCO = "56cf4f5b784806cf028b4568"   # id del tipo "Bank" en el catálogo de Syncfy
+TIPO_ORGANIZACION_BANCO = "56cf4f5b784806cf028b4568"
+# Ambientes de Syncfy (ids que usa su propio panel; las credenciales traen id_environment)
+AMBIENTE_SANDBOX = "574894bf7848066d138b4570"
+AMBIENTE_PRODUCCION = "574894bf7848066d138b4571"   # id del tipo "Bank" en el catálogo de Syncfy
 NOTA_PENDIENTE = "Movimiento pendiente en el banco (puede cambiar)"
 
 # account_type de Syncfy -> categoría de cuenta (las claves de TIPO_POR_CATEGORIA en base.py)
@@ -198,6 +201,29 @@ class Syncfy(ProveedorBancario):
                 resultado.append(Institucion(id=sitio["id_site"], nombre=nombre[:100], tipo="bank" if es_banco else "other",
                                              pais="MX", logo=org.get("avatar") or ""))
         return resultado
+
+    def diagnostico(self):
+        """Qué ve la API key: usuarios registrados, catálogo y ambiente (sandbox o producción). El ambiente
+        sale del id_environment de las credenciales; si no hay ninguna, de si el catálogo trae bancos reales
+        (en sandbox todos llevan "(Sandbox)" o son los sitios de prueba "Acme Bank")."""
+        usuarios = self._pedir("GET", "/v1/users", params={"limit": 50}) or []
+        usuarios = [u for u in usuarios if isinstance(u, dict) and u.get("id_user")]
+        info = {"usuarios": len(usuarios), "sitios": 0, "sitios_reales": [], "ambientes": set(), "ambiente": None}
+        if not usuarios:
+            return info
+        instituciones = self.instituciones()
+        info["sitios"] = len(instituciones)
+        info["sitios_reales"] = [i.nombre for i in instituciones
+                                 if "(Sandbox)" not in i.nombre and not i.nombre.startswith("Acme Bank")]
+        for u in usuarios[:5]:
+            for c in self._pedir_usuario(u["id_user"], "GET", "/v1/credentials") or []:
+                if isinstance(c, dict) and c.get("id_environment"):
+                    info["ambientes"].add(c["id_environment"])
+        if AMBIENTE_PRODUCCION in info["ambientes"] or (not info["ambientes"] and info["sitios_reales"]):
+            info["ambiente"] = "produccion"
+        elif AMBIENTE_SANDBOX in info["ambientes"] or not info["sitios_reales"]:
+            info["ambiente"] = "sandbox"
+        return info
 
     def crear_token_widget(self, usuario):
         """Token de sesión del usuario para abrir el widget de Syncfy en su navegador."""
