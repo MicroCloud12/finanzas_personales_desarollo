@@ -778,7 +778,8 @@ class SyncfyClienteTest(BaseSyncfy):
         salida = StringIO()
         call_command('syncfy_diagnostico', '--usuario', 'mau', stdout=salida)
         texto = salida.getvalue()
-        self.assertIn("configurada (10 caracteres)", texto)
+        self.assertIn(f"configurada (10 caracteres, termina en {self.syncfy.api_key[-4:]}", texto)
+        self.assertNotIn(self.syncfy.api_key, texto)  # la llave completa nunca se imprime
         self.assertIn("registrado en Syncfy", texto)
         self.assertIn("Ambiente: SANDBOX", texto)
         self.assertIn(('POST', '/v1/users'), self.sesion.rutas())

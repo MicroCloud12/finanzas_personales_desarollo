@@ -210,30 +210,35 @@ se aprende como alias, igual que con el CSV. Las fechas son timestamps y se toma
 
 ### 3. Pasar a producción (bancos reales)
 
-1. Producción hay que activarla en Syncfy: según su documentación (pasos "Access the Production
-   Environment" y "Select a Plan"), hay que aceptar su *Service Agreement*, subir el acta constitutiva de
-   la entidad para que la validen y, al terminar la prueba gratuita, elegir un plan. En el panel de Syncfy
-   no hay un botón "activar producción": la barra superior tiene un selector de ambiente
-   (**Sandbox / Producción**; la URL lleva el id del ambiente, `574894bf7848066d138b4570` es Sandbox y
-   `574894bf7848066d138b4571` Producción) y las API keys que muestra son las del ambiente elegido. El alta de
-   producción se pide a su equipo de ventas (diálogo "Contactar a ventas" del panel o el formulario
-   *Contact sales* de syncfy.com; también atienden por el chat del sitio). Mientras no esté activada, la
-   cuenta sigue viendo el ambiente de pruebas: el catálogo solo trae bancos "(Sandbox)" y sitios "Acme
-   Bank", y las credenciales salen con `id_environment …4570`. `python manage.py syncfy_diagnostico` dice
-   en qué ambiente está la llave del `.env`. Con producción activa, copia la API key de **producción** y en
-   `.env` cámbiala y apaga el modo de prueba:
+1. En el **Escritorio** del panel de Syncfy (https://syncfy.com/w/es/) aparecen dos API keys, una de
+   **Producción** ("Usa tu llave de producción y obtén información real") y una de **Sandbox**. En la cuenta
+   con la que se probó, producción ya venía disponible sin pedir nada. Si el panel solo muestra Sandbox,
+   producción la activa Syncfy: según su documentación hay que aceptar su *Service Agreement*, subir el acta
+   constitutiva de la entidad y, al terminar la prueba gratuita, elegir un plan; se les escribe por el chat
+   del sitio, el formulario *Contact sales* de syncfy.com o info@paybook.com. La barra superior del panel
+   tiene un selector de ambiente (**Sandbox / Producción**; la URL lleva el id del ambiente,
+   `574894bf7848066d138b4570` es Sandbox y `574894bf7848066d138b4571` Producción).
+2. Copia la llave de **Producción** (el ojo la muestra; fíjate en sus últimos 4 caracteres, el panel los
+   enseña aun enmascarada) y ponla en el `.env` que lee el servidor que vas a usar, con el modo de prueba
+   apagado. Cada checkout o worktree del repo tiene su propio `.env`: la llave en el `.env` de otra carpeta
+   no la ve este servidor.
 
 ```
 SYNCFY_API_KEY=<api key de producción>
 SYNCFY_SANDBOX=0
 ```
 
-2. Reinicia el servidor (`load_dotenv` solo lee `.env` al arrancar; con Docker `docker compose up -d web`).
-3. Los usuarios de Syncfy son por ambiente: la primera vez que alguien abra **Conectar banco** con la nueva
+3. Reinicia el servidor: `load_dotenv` solo lee `.env` al arrancar y el autoreload de `runserver` no
+   vuelve a leerlo (con Docker, `docker compose up -d web`).
+4. `python manage.py syncfy_diagnostico --usuario <tu username>` confirma qué llave quedó: dice en qué 4
+   caracteres termina (para compararla con el panel), cuántos sitios ve y si son reales
+   (**Ambiente: PRODUCCIÓN**) o solo "(Sandbox)" y "Acme Bank" (**Ambiente: SANDBOX**: se pegó la llave de
+   Sandbox, o la cuenta todavía no tiene producción).
+5. Los usuarios de Syncfy son por ambiente: la primera vez que alguien abra **Conectar banco** con la nueva
    llave, Syncfy contesta 401 "Invalid user" para el `id_user` que se guardó en sandbox y la app lo
    reinscribe sola con su id externo. Las conexiones hechas en sandbox apuntan a credenciales que no
    existen en producción: desvincúlalas desde **Bancos conectados** (los movimientos ya importados se quedan).
-4. En el widget aparecen ya los bancos reales; el usuario entra con las credenciales de su banca en
+6. En el widget aparecen ya los bancos reales; el usuario entra con las credenciales de su banca en
    línea dentro del widget (esta app nunca las recibe) y, si el banco pide token o código, el widget lo pide ahí.
 
 ### 4. Belvo (opcional)

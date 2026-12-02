@@ -24,7 +24,10 @@ class Command(BaseCommand):
     def handle(self, *args, **opts):
         proveedor = obtener_proveedor('syncfy')
         self.stdout.write(f"URL: {proveedor.url}")
-        self.stdout.write("SYNCFY_API_KEY: " + (f"configurada ({len(proveedor.api_key)} caracteres)" if proveedor.configurado else "FALTA"))
+        # Solo los últimos 4 caracteres, igual que los enmascara el panel de Syncfy, para saber cuál llave se pegó.
+        self.stdout.write("SYNCFY_API_KEY: " + (
+            f"configurada ({len(proveedor.api_key)} caracteres, termina en {proveedor.api_key[-4:]}; compárala con la del panel)"
+            if proveedor.configurado else "FALTA"))
         self.stdout.write(f"SYNCFY_SANDBOX: {'1 (widget en modo de prueba)' if proveedor.es_sandbox else '0'}")
         if not proveedor.configurado:
             raise CommandError("Pon SYNCFY_API_KEY en el .env (ver README, sección 'Conexión bancaria').")
@@ -47,7 +50,8 @@ class Command(BaseCommand):
         if info['ambiente'] == 'sandbox':
             self.stdout.write(self.style.WARNING(
                 "Ambiente: SANDBOX. Esta llave solo ve bancos simulados (usuario test / contraseña test). Para bancos "
-                "reales Syncfy tiene que activar producción en la cuenta (README, 'Pasar a producción')."))
+                "reales pega la llave de PRODUCCIÓN que muestra el Escritorio del panel de Syncfy (si el panel solo "
+                "muestra Sandbox, hay que pedir producción a Syncfy; README, 'Pasar a producción')."))
             if not proveedor.es_sandbox:
                 self.stdout.write(self.style.WARNING("SYNCFY_SANDBOX=0 con una llave de sandbox: deja SYNCFY_SANDBOX=1 mientras tanto."))
         elif info['ambiente'] == 'produccion':
