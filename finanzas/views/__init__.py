@@ -11,3 +11,4 @@ from .presupuesto import *
 from .resumen import *
 from .estados import *
 from .bancos import *
+from .agent_ready import *

@@ -59,6 +59,7 @@ MIDDLEWARE = [
     'django_session_timeout.middleware.SessionTimeoutMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.middleware.common.CommonMiddleware',
+    'finanzas.middleware.AgentDiscoveryHeadersMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
@@ -78,6 +79,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'finanzas.context_processors.seo_and_agent_metadata',
             ],
         },
     },
@@ -242,3 +244,12 @@ SESSION_EXPIRE_AFTER_LAST_ACTIVITY = True
 
 # URL a la que se redirige al usuario cuando su sesión expira.
 SESSION_TIMEOUT_REDIRECT = 'login' 
+
+# --- Metadatos públicos y descubrimiento para agentes (SEO / JSON-LD / MCP) ---
+PUBLIC_SITE_NAME = os.getenv("PUBLIC_SITE_NAME", "Prisma Vault")
+PUBLIC_CONTACT_EMAIL = os.getenv("PUBLIC_CONTACT_EMAIL", "soporte@prismavault.mx")
+PUBLIC_SAME_AS = [
+    url.strip()
+    for url in os.getenv("PUBLIC_SAME_AS", "https://www.tiktok.com/@prismavault6").split(",")
+    if url.strip()
+]

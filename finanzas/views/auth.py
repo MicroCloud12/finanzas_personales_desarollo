@@ -19,6 +19,7 @@ from ..forms import FormularioRegistroPersonalizado
 from ..models import Suscripcion, Cuenta, registro_transacciones
 from ..services import AccountService
 from .. import planes
+from .agent_ready import render_page_markdown, wants_markdown
 
 logger = logging.getLogger(__name__)
 
@@ -30,9 +31,13 @@ def enviar_pregunta(request):
         body = f"Correo: {email}\n\nMensaje:\n{message}"
         send_mail(subject, body, None, [settings.EMAIL_HOST_USER])  # None = DEFAULT_FROM_EMAIL
         messages.success(request, "Tu mensaje ha sido enviado correctamente.")
+        if request.POST.get("next") == "contact":
+            return redirect('contact')
     return redirect('home')
 
 def home(request):
+    if wants_markdown(request):
+        return render_page_markdown(request, 'home')
     if request.user.is_authenticated:
         return redirect('dashboard')
     return render(request, 'index.html')
@@ -55,12 +60,16 @@ def politica_privacidad(request):
     """
     Muestra la política de privacidad de la aplicación.
     """
+    if wants_markdown(request):
+        return render_page_markdown(request, 'privacy_policy')
     return render(request, 'privacy_policy.html')
 
 def terminos_servicio(request):
     """
     Muestra los términos de servicio de la aplicación.
     """
+    if wants_markdown(request):
+        return render_page_markdown(request, 'terms_of_service')
     return render(request, 'terms_of_service.html')
 
 @login_required

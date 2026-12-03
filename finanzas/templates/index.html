@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% load static %}
 
+{% block title %}Prisma Vault | Controla tus Finanzas Personales e Inversiones con IA{% endblock %}
+{% block meta_description %}Conecta tus cuentas, procesa tickets y facturas automáticamente con inteligencia artificial desde Google Drive y lleva el control total de tus finanzas personales o de tu negocio en México.{% endblock %}
+
 {# Precargamos la imagen hero (elemento LCP) para que empiece a descargar cuanto antes #}
 {% block head_extra %}
 <link rel="preload" as="image" href="{% static 'img/hero-background.webp' %}" type="image/webp" fetchpriority="high">
@@ -16,17 +19,21 @@
             <div class="flex-shrink-0">
                 <a href="{% if user.is_authenticated %}{% url 'dashboard' %}{% else %}{% url 'home' %}{% endif %}"
                     class="flex items-center space-x-2">
-                    <img src="{% static 'img/Prisma2.svg' %}" alt="Logo de FinanzasApp" class="h-12 sm:h-18 w-auto" width="160" height="48">
+                    <img src="{% static 'img/Prisma2.svg' %}" alt="Logo de Prisma Vault" class="h-12 sm:h-18 w-auto" width="160" height="48">
                 </a>
             </div>
             <!-- Navegación de escritorio -->
-            <nav class="hidden md:flex">
+            <nav class="hidden md:flex items-center space-x-6">
+                <a href="{% url 'about' %}" class="text-sm font-medium text-gray-200 hover:text-white transition-colors">Acerca de</a>
+                <a href="{% url 'contact' %}" class="text-sm font-medium text-gray-200 hover:text-white transition-colors">Contacto</a>
                 <a href="{% url 'login' %}"
                     class="bg-white/90 text-gray-900 hover:bg-white font-semibold px-4 py-2 rounded-md text-sm shadow-md transition-all duration-200">Iniciar
                     Sesión</a>
             </nav>
-            <!-- Botón de menú móvil -->
-            <div class="md:hidden">
+            <!-- Navegación móvil -->
+            <div class="md:hidden flex items-center space-x-3">
+                <a href="{% url 'about' %}" class="text-xs font-medium text-gray-200 hover:text-white">Acerca</a>
+                <a href="{% url 'contact' %}" class="text-xs font-medium text-gray-200 hover:text-white">Contacto</a>
                 <a href="{% url 'login' %}"
                     class="bg-white/90 text-gray-900 hover:bg-white font-semibold px-3 py-1.5 rounded-md text-xs shadow-md transition-all duration-200">Iniciar
                     Sesión</a>
@@ -202,20 +209,43 @@
 <footer class="bg-gray-900 text-gray-100 py-8 sm:py-10">
     <div class="max-w-7xl mx-auto px-4 sm:px-6">
         <h3 class="text-lg sm:text-xl font-semibold text-center mb-4 sm:mb-6">¿Tienes preguntas?</h3>
-        <form action="{% url 'enviar_pregunta' %}" method="post" class="max-w-xl mx-auto">
+        <form action="{% url 'enviar_pregunta' %}" method="post" class="max-w-xl mx-auto"
+            toolname="send_contact_question"
+            tooldescription="Envía una pregunta o solicitud de soporte al equipo de Prisma Vault indicando tu correo electrónico y mensaje.">
             {% csrf_token %}
             <div class="grid grid-cols-1 gap-3 sm:gap-4">
                 <input type="email" name="email" placeholder="Tu correo" required
+                    toolparamdescription="Correo electrónico de contacto para responderte"
                     class="p-2.5 sm:p-3 rounded-md bg-white border border-gray-300 text-gray-900 placeholder-gray-500 text-sm sm:text-base" />
                 <textarea name="message" rows="3" placeholder="Tu mensaje" required
+                    toolparamdescription="Pregunta o mensaje para el equipo de Prisma Vault"
                     class="p-2.5 sm:p-3 rounded-md bg-white border border-gray-300 text-gray-900 placeholder-gray-500 text-sm sm:text-base"></textarea>
                 <button type="submit"
                     class="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2 sm:py-2.5 px-4 rounded-md text-sm sm:text-base transition-colors duration-200">Enviar</button>
-                <a href="{% url 'privacy_policy' %}"
-                    class="text-xs sm:text-sm text-center hover:text-indigo-400 transition-colors duration-200">Política
-                    de Privacidad</a>
             </div>
         </form>
+
+        <div class="mt-8 pt-6 border-t border-white/20 text-center space-y-3">
+            <p class="text-xs sm:text-sm text-gray-300">
+                Contacto directo:
+                <a href="mailto:{{ public_contact_email }}"
+                    class="text-indigo-400 hover:text-indigo-300 underline">{{ public_contact_email }}</a>
+            </p>
+            <nav aria-label="Enlaces institucionales y legales"
+                class="flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-6 text-xs sm:text-sm text-gray-300">
+                <a href="{% url 'about' %}" class="hover:text-indigo-400 transition-colors duration-200">Acerca de</a>
+                <a href="{% url 'contact' %}" class="hover:text-indigo-400 transition-colors duration-200">Contacto</a>
+                <a href="{% url 'privacy_policy' %}"
+                    class="hover:text-indigo-400 transition-colors duration-200">Política de Privacidad</a>
+                <a href="{% url 'terms_of_service' %}"
+                    class="hover:text-indigo-400 transition-colors duration-200">Condiciones del Servicio</a>
+                {% for social_url in public_same_as %}
+                <a href="{{ social_url }}" rel="me noopener noreferrer" target="_blank"
+                    class="hover:text-indigo-400 transition-colors duration-200">TikTok</a>
+                {% endfor %}
+            </nav>
+            <p class="text-xs text-gray-400">&copy; {% now "Y" %} Prisma Vault. Todos los derechos reservados.</p>
+        </div>
     </div>
 </footer>
 {% endblock %}

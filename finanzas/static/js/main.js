@@ -87,6 +87,9 @@ function setupMobileMenu() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    if (typeof window.registerPrismaWebMCP === 'function') {
+        window.registerPrismaWebMCP();
+    }
     fadeFlashMessage();
     setupProfileMenu();
     initScrollAnimations();

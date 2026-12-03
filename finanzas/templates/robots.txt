@@ -1,4 +1,8 @@
 User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Allow: /
+Allow: /llms.txt
+Allow: /.well-known/mcp/server-card.json
 Disallow: /admin/
 Disallow: /accounts/
 

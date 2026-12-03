@@ -1,0 +1,71 @@
+{% extends 'base.html' %}
+{% load humanize %}
+
+{% block title %}Acerca de Prisma Vault | Finanzas Personales e Inteligencia Artificial{% endblock %}
+{% block meta_description %}Conoce Prisma Vault: la plataforma mexicana para llevar tus finanzas personales y de tu negocio con libro mayor contable, lectura automática con IA y facturación CFDI.{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto py-4 sm:py-8 space-y-6">
+    <div class="bg-white p-5 sm:p-8 rounded-2xl shadow-sm border border-gray-100">
+        <h1 class="text-2xl sm:text-3xl font-bold text-gray-800 mb-4 font-display">Acerca de Prisma Vault</h1>
+        <p class="text-gray-700 leading-relaxed">
+            <strong>Prisma Vault</strong> es una aplicación web desarrollada en México para ayudar a personas,
+            profesionistas independientes y negocios a tener claridad real sobre su dinero, combinando la precisión
+            de un libro mayor contable con automatización mediante inteligencia artificial.
+        </p>
+
+        <div class="space-y-4 text-gray-700 mt-6">
+            <h2 class="text-xl font-semibold text-gray-800">Qué hace diferente a Prisma Vault</h2>
+            <ul class="list-disc list-inside ml-2 space-y-2">
+                <li>
+                    <strong>Libro mayor de partida doble simplificada:</strong> cada ingreso, gasto, traspaso o pago de
+                    crédito se refleja automáticamente en tus cuentas de efectivo, débito, ahorro, inversión, tarjetas y
+                    préstamos, permitiéndote conciliar al centavo contra tu banco.
+                </li>
+                <li>
+                    <strong>Lectura automática con IA desde Google Drive:</strong> conecta tu carpeta en modo de solo
+                    lectura y deja que la IA extraiga montos, fechas y conceptos de tus tickets de compra, recibos de
+                    servicios y tablas de amortización sin guardar tus archivos de forma permanente.
+                </li>
+                <li>
+                    <strong>Portafolio, presupuestos y facturación CFDI:</strong> monitorea el rendimiento diario de tus
+                    inversiones, anticipa tus próximos recibos y gestiona la facturación CFDI de tus tickets en México.
+                </li>
+                <li>
+                    <strong>Privacidad y cifrado bajo tu control:</strong> tus datos financieros sensibles se cifran en
+                    base de datos y puedes exportar o eliminar tu cuenta completa cuando lo decidas.
+                </li>
+            </ul>
+        </div>
+    </div>
+
+    <div class="bg-white p-5 sm:p-8 rounded-2xl shadow-sm border border-gray-100">
+        <h2 class="text-xl sm:text-2xl font-bold text-gray-800 mb-4">Planes transparentes en pesos mexicanos</h2>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {% for p in planes_lista %}
+            <div class="rounded-xl border border-gray-200 p-4 flex flex-col">
+                <h3 class="text-lg font-bold text-gray-900">{{ p.nombre }}</h3>
+                <p class="text-xs text-gray-500 mt-1">{{ p.resumen }}</p>
+                <div class="mt-3 flex items-baseline gap-1">
+                    <span class="text-2xl font-bold text-gray-900">${{ p.mensual }}</span>
+                    <span class="text-xs text-gray-500">MXN / mes</span>
+                </div>
+                <p class="text-xs text-gray-600 mt-2">
+                    Hasta <strong>{{ p.docs_mes }}</strong> documentos leídos con IA al mes{% if p.cfdi %} + facturación CFDI{% endif %}.
+                </p>
+            </div>
+            {% endfor %}
+        </div>
+        <div class="mt-6 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <a href="{% url 'registro_usuarios' %}"
+                class="px-6 py-2.5 rounded-md shadow-sm text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700">
+                Crear cuenta gratis
+            </a>
+            <p class="text-sm text-gray-600">
+                ¿Tienes dudas? Visita <a href="{% url 'contact' %}" class="text-indigo-600 font-medium hover:underline">Contacto</a>
+                o escríbenos a <a href="mailto:{{ public_contact_email }}" class="text-indigo-600 font-medium hover:underline">{{ public_contact_email }}</a>.
+            </p>
+        </div>
+    </div>
+</div>
+{% endblock %}

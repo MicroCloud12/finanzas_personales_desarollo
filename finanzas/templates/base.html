@@ -1,14 +1,20 @@
 {% load static tailwind_tags %}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>{% block title %}Finanzas Personales | Controla tus Gastos e Inversiones{% endblock %}</title>
+  <title>{% block title %}Prisma Vault | Finanzas Personales e Inversiones con IA{% endblock %}</title>
 
   <meta name="description"
-    content="Toma el control de tus finanzas personales. Registra transacciones, administra inversiones y optimiza tu dinero con nuestra aplicación de finanzas.">
+    content="{% block meta_description %}Toma el control de tus finanzas personales y de tu negocio en México con Prisma Vault. Registra transacciones, procesa tickets con IA, administra inversiones y automatiza tu facturación CFDI.{% endblock %}">
+  <link rel="canonical" href="{% block canonical_url %}{{ canonical_url }}{% endblock %}">
+  <link rel="llms-txt" href="{{ base_url }}{% url 'llms_txt' %}">
+  {% if markdown_alternate_url %}
+  <link rel="alternate" type="text/markdown" href="{{ markdown_alternate_url }}" title="Versión en Markdown">
+  {% endif %}
+
   <!-- Google Fonts: Outfit (solo los pesos usados; carga sin bloquear el render) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -22,6 +28,115 @@
   {% tailwind_css %}
   {# Precargas/recursos específicos de cada página (p. ej. imagen LCP) #}
   {% block head_extra %}{% endblock %}
+  {% if structured_data_json %}
+  <script type="application/ld+json">{{ structured_data_json|safe }}</script>
+  {% endif %}
+  <script>
+    (function () {
+      var plansData = {{ webmcp_plans_json|default:"[]"|safe }};
+      var contactInfo = {
+        organization: "{{ site_name|default:'Prisma Vault'|escapejs }}",
+        email: "{{ public_contact_email|default:'soporte@prismavault.mx'|escapejs }}",
+        mailto: "mailto:{{ public_contact_email|default:'soporte@prismavault.mx'|escapejs }}",
+        urls: {
+          home: "{% url 'home' %}",
+          about: "{% url 'about' %}",
+          contact: "{% url 'contact' %}",
+          register: "{% url 'registro_usuarios' %}",
+          login: "{% url 'login' %}",
+          privacy: "{% url 'privacy_policy' %}",
+          terms: "{% url 'terms_of_service' %}",
+          llms_txt: "{% url 'llms_txt' %}",
+          mcp_server_card: "{% url 'mcp_server_card' %}"
+        }
+      };
+
+      function registerPrismaWebMCP() {
+        if (window.__prismaWebMcpRegistered) return;
+        var contexts = [];
+        if (typeof navigator !== "undefined" && navigator.modelContext && typeof navigator.modelContext.registerTool === "function") {
+          contexts.push(navigator.modelContext);
+        }
+        if (typeof document !== "undefined" && document.modelContext && document.modelContext !== (typeof navigator !== "undefined" ? navigator.modelContext : null) && typeof document.modelContext.registerTool === "function") {
+          contexts.push(document.modelContext);
+        }
+        if (!contexts.length) return;
+        window.__prismaWebMcpRegistered = true;
+
+        var tools = [
+          {
+            name: "get_pricing_plans",
+            description: "Obtiene los planes de suscripción de Prisma Vault en pesos mexicanos (MXN), documentos con IA incluidos al mes y soporte de facturación CFDI.",
+            inputSchema: {
+              type: "object",
+              properties: {
+                plan: {
+                  type: "string",
+                  enum: ["gratis", "personal", "pro"],
+                  description: "Filtro opcional por plan (gratis, personal o pro)."
+                }
+              }
+            },
+            execute: async function (args) {
+              var filtro = args && args.plan ? String(args.plan).toLowerCase() : null;
+              var filtered = filtro ? plansData.filter(function (p) { return p.id === filtro; }) : plansData;
+              return {
+                content: [{ type: "text", text: JSON.stringify({ currency: "MXN", plans: filtered }) }]
+              };
+            }
+          },
+          {
+            name: "get_contact_details",
+            description: "Devuelve el correo oficial de soporte y los enlaces principales de Prisma Vault (Acerca de, Contacto, Registro, Privacidad y Términos).",
+            inputSchema: {
+              type: "object",
+              properties: {}
+            },
+            execute: async function () {
+              return {
+                content: [{ type: "text", text: JSON.stringify(contactInfo) }]
+              };
+            }
+          },
+          {
+            name: "navigate_public_page",
+            description: "Navega a una sección pública de Prisma Vault (home, about, contact, register, login, privacy, terms).",
+            inputSchema: {
+              type: "object",
+              properties: {
+                page: {
+                  type: "string",
+                  enum: ["home", "about", "contact", "register", "login", "privacy", "terms"],
+                  description: "Página pública de destino."
+                }
+              },
+              required: ["page"]
+            },
+            execute: async function (args) {
+              var key = args && args.page ? args.page : "home";
+              var target = contactInfo.urls[key] || contactInfo.urls.home;
+              window.location.assign(target);
+              return {
+                content: [{ type: "text", text: JSON.stringify({ navigatedTo: target }) }]
+              };
+            }
+          }
+        ];
+
+        contexts.forEach(function (ctx) {
+          tools.forEach(function (tool) {
+            try {
+              ctx.registerTool(tool);
+            } catch (err) {}
+          });
+        });
+      }
+
+      window.registerPrismaWebMCP = registerPrismaWebMCP;
+      registerPrismaWebMCP();
+      document.addEventListener("DOMContentLoaded", registerPrismaWebMCP);
+    })();
+  </script>
   <script defer src="{% static 'js/main.js' %}"></script>
 </head>
 
@@ -49,10 +164,17 @@
         {% endblock content %}
 
         {% block footer %}
-        <footer class="bg-transparent text-gray-400 text-center py-6 mt-auto px-4">
-          <p class="text-xs">&copy; {% now "Y" %} Prisma Vault. All rights reserved.</p>
-          <a class="text-xs hover:text-indigo-500 transition-colors" href="{% url 'privacy_policy' %}">Política de
-            Privacidad</a>
+        <footer class="bg-transparent text-gray-500 text-center py-6 mt-auto px-4 space-y-2">
+          <p class="text-xs">&copy; {% now "Y" %} Prisma Vault. Todos los derechos reservados.</p>
+          <div class="flex items-center justify-center space-x-4 text-xs">
+            <a class="hover:text-indigo-600 transition-colors" href="{% url 'about' %}">Acerca de</a>
+            <a class="hover:text-indigo-600 transition-colors" href="{% url 'contact' %}">Contacto</a>
+            <a class="hover:text-indigo-600 transition-colors" href="{% url 'privacy_policy' %}">Política de Privacidad</a>
+            <a class="hover:text-indigo-600 transition-colors" href="{% url 'terms_of_service' %}">Términos</a>
+          </div>
+          <p class="text-xs">
+            Soporte: <a class="text-indigo-600 hover:underline" href="mailto:{{ public_contact_email }}">{{ public_contact_email }}</a>
+          </p>
         </footer>
         {% endblock footer %}
       </main>

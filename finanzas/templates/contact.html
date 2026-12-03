@@ -1,0 +1,68 @@
+{% extends 'base.html' %}
+
+{% block title %}Contacto | Prisma Vault{% endblock %}
+{% block meta_description %}Ponte en contacto con el equipo de soporte de Prisma Vault por correo electrónico o mediante nuestro formulario en línea.{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto py-4 sm:py-8">
+    <div class="bg-white p-5 sm:p-8 rounded-2xl shadow-sm border border-gray-100 space-y-6">
+        <div>
+            <h1 class="text-2xl sm:text-3xl font-bold text-gray-800 mb-2 font-display">Contacto</h1>
+            <p class="text-gray-600">
+                ¿Tienes preguntas sobre tu cuenta, planes, integraciones con Google Drive o facturación CFDI?
+                Escríbenos y te responderemos a la brevedad.
+            </p>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div class="p-4 rounded-xl bg-gray-50 border border-gray-100">
+                <h2 class="text-sm font-semibold text-gray-800">Correo electrónico de soporte</h2>
+                <p class="mt-1 text-sm text-gray-600">
+                    <a href="mailto:{{ public_contact_email }}" class="text-indigo-600 font-medium hover:underline">
+                        {{ public_contact_email }}
+                    </a>
+                </p>
+            </div>
+            <div class="p-4 rounded-xl bg-gray-50 border border-gray-100">
+                <h2 class="text-sm font-semibold text-gray-800">Comunidad y redes oficiales</h2>
+                <ul class="mt-1 text-sm text-gray-600 space-y-1">
+                    {% for social_url in public_same_as %}
+                    <li>
+                        <a href="{{ social_url }}" rel="me noopener noreferrer" target="_blank"
+                            class="text-indigo-600 font-medium hover:underline">
+                            {{ social_url }}
+                        </a>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </div>
+        </div>
+
+        <div class="pt-2">
+            <h2 class="text-lg font-semibold text-gray-800 mb-4">Envíanos un mensaje</h2>
+            <form action="{% url 'enviar_pregunta' %}" method="post" class="space-y-4"
+                toolname="send_contact_question"
+                tooldescription="Envía una consulta o mensaje de soporte al equipo de Prisma Vault.">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="contact">
+                <div>
+                    <label for="contact-email" class="block text-sm font-medium text-gray-700">Tu correo electrónico</label>
+                    <input type="email" id="contact-email" name="email" placeholder="nombre@ejemplo.com" required
+                        toolparamdescription="Correo electrónico de contacto para recibir respuesta"
+                        class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm">
+                </div>
+                <div>
+                    <label for="contact-message" class="block text-sm font-medium text-gray-700">Mensaje</label>
+                    <textarea id="contact-message" name="message" rows="4" placeholder="¿En qué podemos ayudarte?" required
+                        toolparamdescription="Detalle de tu pregunta o solicitud de soporte"
+                        class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"></textarea>
+                </div>
+                <button type="submit"
+                    class="inline-flex justify-center items-center bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-2.5 px-6 rounded-md text-sm transition-colors shadow-sm">
+                    Enviar mensaje
+                </button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}
