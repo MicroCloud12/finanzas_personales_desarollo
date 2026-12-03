@@ -737,6 +737,14 @@ class SyncfyClienteTest(BaseSyncfy):
         self.assertEqual(self.sesion.rutas('POST').count(('POST', '/v1/users')), 1)
         self.assertEqual(UsuarioProveedor.objects.count(), 1)
 
+    def test_el_prefijo_del_id_externo_se_configura_por_instalacion(self):
+        # Desarrollo y producción comparten la cuenta de Syncfy: cada instalación lleva su prefijo.
+        with patch.dict('os.environ', {'SYNCFY_ID_PREFIJO': ' prod '}):
+            self.assertEqual(Syncfy(api_key='x')._id_externo(self.user), f'prod-{self.user.pk}')
+        with patch.dict('os.environ', {'SYNCFY_ID_PREFIJO': ''}):
+            self.assertEqual(Syncfy(api_key='x')._id_externo(self.user), f'finanzas-{self.user.pk}')
+        self.assertEqual(Syncfy(api_key='x', prefijo='vps')._id_externo(self.user), f'vps-{self.user.pk}')
+
     def test_reutiliza_el_usuario_que_ya_existe_en_syncfy(self):
         sesion = SesionFalsa(respuestas_syncfy(usuario_existente=True), host='syncfy.com')
         s = syncfy_falso(sesion)()

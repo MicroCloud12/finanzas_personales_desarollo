@@ -6,6 +6,10 @@ Llaves (nunca en el código ni en la base): variables de entorno
     SYNCFY_API_KEY   la API key de tu cuenta; el panel de Syncfy da una de sandbox y otra de producción
     SYNCFY_SANDBOX   '1' (por defecto) si la llave es la de sandbox: bancos ficticios y widget en modo de prueba
     SYNCFY_URL       opcional; por defecto https://opendata-api.syncfy.com
+    SYNCFY_ID_PREFIJO  opcional ('finanzas' por defecto): prefijo del id con que se registra a cada usuario en
+                     Syncfy ("<prefijo>-<pk>"). Si varias instalaciones (desarrollo, producción) comparten la
+                     misma cuenta de Syncfy, dale a cada una un prefijo distinto o el usuario 1 de cada una
+                     sería el mismo "user" para Syncfy.
 
 Cómo funciona Syncfy: la API key es de la app. Cada usuario de la app se registra una sola vez como
 "user" en Syncfy (su id_user queda en UsuarioProveedor; a Syncfy solo va un identificador numérico,
@@ -78,9 +82,10 @@ class Syncfy(ProveedorBancario):
     etiqueta = "Syncfy"
     variables = ("SYNCFY_API_KEY",)
 
-    def __init__(self, api_key=None, url=None, sandbox=None, session=None):
+    def __init__(self, api_key=None, url=None, sandbox=None, session=None, prefijo=None):
         self.api_key = (api_key or os.getenv("SYNCFY_API_KEY", "")).strip()
         self.url = (url or os.getenv("SYNCFY_URL", "").strip() or URL_API).rstrip("/")
+        self.prefijo = (prefijo or os.getenv("SYNCFY_ID_PREFIJO", "")).strip() or "finanzas"
         if sandbox is None:
             sandbox = os.getenv("SYNCFY_SANDBOX", "1").strip().lower() not in ("0", "false", "no")
         self.sandbox = bool(sandbox)
@@ -149,9 +154,10 @@ class Syncfy(ProveedorBancario):
             skip += POR_PAGINA
 
     # ---------------------------------------------------------------- usuarios
-    @staticmethod
-    def _id_externo(usuario):
-        return f"finanzas-{usuario.pk}"
+    def _id_externo(self, usuario):
+        # Con prefijo por instalación (SYNCFY_ID_PREFIJO): a Syncfy solo va este identificador, nunca el
+        # nombre ni el correo del usuario.
+        return f"{self.prefijo}-{usuario.pk}"
 
     def id_usuario(self, usuario, renovar=False):
         """id_user de Syncfy del usuario de la app: el guardado en UsuarioProveedor o, la primera vez,
