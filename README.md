@@ -226,7 +226,13 @@ se aprende como alias, igual que con el CSV. Las fechas son timestamps y se toma
 ```
 SYNCFY_API_KEY=<api key de producción>
 SYNCFY_SANDBOX=0
+SYNCFY_ID_PREFIJO=prod
 ```
+
+   `SYNCFY_ID_PREFIJO` es el prefijo del identificador con que la app registra a cada usuario en Syncfy
+   (`<prefijo>-<id>`; por defecto `finanzas`). Como desarrollo y producción usan la misma cuenta de Syncfy,
+   cada instalación necesita un prefijo distinto; si no, el usuario 1 de desarrollo y el usuario 1 de
+   producción serían el mismo "user" para Syncfy y borrar las credenciales de uno afectaría al otro.
 
 3. Reinicia el servidor: `load_dotenv` solo lee `.env` al arrancar y el autoreload de `runserver` no
    vuelve a leerlo (con Docker, `docker compose up -d web`).
