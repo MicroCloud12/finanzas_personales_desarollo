@@ -13,9 +13,10 @@
 {# SOBRESCRIBIMOS EL BLOQUE DEL HEADER CON LA VERSIÓN HERO #}
 {# ================================================================= #}
 {% block header %}
-<header class="absolute top-0 left-0 w-full z-30 text-white">
+{# Va transparente sobre la foto; al bajar, main.js lo vuelve blanco con letras oscuras (ver setupLandingHeader) #}
+<header id="landing-header" class="absolute top-0 left-0 w-full z-30 text-white transition-colors duration-200">
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div class="flex items-center justify-between h-16 sm:h-20 border-b border-white/20">
+        <div id="landing-header-bar" class="flex items-center justify-between h-16 sm:h-20 border-b border-white/20">
             <div class="flex-shrink-0">
                 <a href="{% if user.is_authenticated %}{% url 'dashboard' %}{% else %}{% url 'home' %}{% endif %}"
                     class="flex items-center space-x-2">
@@ -24,18 +25,18 @@
             </div>
             <!-- Navegación de escritorio -->
             <nav class="hidden md:flex items-center space-x-6">
-                <a href="{% url 'about' %}" class="text-sm font-medium text-gray-200 hover:text-white transition-colors">Acerca de</a>
-                <a href="{% url 'contact' %}" class="text-sm font-medium text-gray-200 hover:text-white transition-colors">Contacto</a>
+                <a href="{% url 'about' %}" class="landing-link text-sm font-medium text-gray-200 hover:text-white transition-colors">Acerca de</a>
+                <a href="{% url 'contact' %}" class="landing-link text-sm font-medium text-gray-200 hover:text-white transition-colors">Contacto</a>
                 <a href="{% url 'login' %}"
-                    class="bg-white/90 text-gray-900 hover:bg-white font-semibold px-4 py-2 rounded-md text-sm shadow-md transition-all duration-200">Iniciar
+                    class="landing-boton bg-white/90 text-gray-900 hover:bg-white font-semibold px-4 py-2 rounded-md text-sm shadow-md transition-all duration-200">Iniciar
                     Sesión</a>
             </nav>
             <!-- Navegación móvil -->
             <div class="md:hidden flex items-center space-x-3">
-                <a href="{% url 'about' %}" class="text-xs font-medium text-gray-200 hover:text-white">Acerca</a>
-                <a href="{% url 'contact' %}" class="text-xs font-medium text-gray-200 hover:text-white">Contacto</a>
+                <a href="{% url 'about' %}" class="landing-link text-xs font-medium text-gray-200 hover:text-white transition-colors">Acerca</a>
+                <a href="{% url 'contact' %}" class="landing-link text-xs font-medium text-gray-200 hover:text-white transition-colors">Contacto</a>
                 <a href="{% url 'login' %}"
-                    class="bg-white/90 text-gray-900 hover:bg-white font-semibold px-3 py-1.5 rounded-md text-xs shadow-md transition-all duration-200">Iniciar
+                    class="landing-boton bg-white/90 text-gray-900 hover:bg-white font-semibold px-3 py-1.5 rounded-md text-xs shadow-md transition-all duration-200">Iniciar
                     Sesión</a>
             </div>
         </div>

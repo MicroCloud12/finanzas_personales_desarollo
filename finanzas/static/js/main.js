@@ -86,6 +86,34 @@ function setupMobileMenu() {
     });
 }
 
+// Portada (index.html): el encabezado va transparente sobre la foto del hero y, en cuanto se baja
+// (lo que hace scroll es <main>, no la ventana), se vuelve blanco con letras oscuras para que
+// "Acerca de" / "Contacto" se lean sobre el contenido claro en vez de perderse en gris claro.
+function setupLandingHeader() {
+    const header = document.getElementById('landing-header');
+    if (!header) return;
+    const main = document.querySelector('main');
+    const barra = document.getElementById('landing-header-bar');
+    const enlaces = header.querySelectorAll('.landing-link');
+    const botones = header.querySelectorAll('.landing-boton');
+    const cambiar = (el, clasesClaro, clasesOscuro, bajo) => {
+        clasesClaro.forEach(c => el.classList.toggle(c, !bajo));
+        clasesOscuro.forEach(c => el.classList.toggle(c, bajo));
+    };
+    let solido = null;
+    const aplicar = () => {
+        const bajo = (main ? main.scrollTop : window.scrollY) > 24;
+        if (bajo === solido) return;
+        solido = bajo;
+        cambiar(header, ['text-white'], ['bg-white/90', 'backdrop-blur-md', 'shadow-sm', 'text-gray-900'], bajo);
+        if (barra) cambiar(barra, ['border-white/20'], ['border-gray-100'], bajo);
+        enlaces.forEach(a => cambiar(a, ['text-gray-200', 'hover:text-white'], ['text-gray-700', 'hover:text-indigo-600'], bajo));
+        botones.forEach(b => cambiar(b, ['bg-white/90', 'text-gray-900', 'hover:bg-white'], ['bg-indigo-600', 'text-white', 'hover:bg-indigo-700'], bajo));
+    };
+    (main || window).addEventListener('scroll', aplicar, { passive: true });
+    aplicar();
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     if (typeof window.registerPrismaWebMCP === 'function') {
         window.registerPrismaWebMCP();
@@ -94,4 +122,5 @@ document.addEventListener('DOMContentLoaded', () => {
     setupProfileMenu();
     initScrollAnimations();
     setupMobileMenu();
+    setupLandingHeader();
 });

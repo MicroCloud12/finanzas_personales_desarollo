@@ -14,6 +14,22 @@
         const fila = e.target.closest('tr').querySelector('input.fila');
         if (e.target.checked && fila) { fila.checked = false; actualizar(); }
     }));
+    // "Otra categoría…": el combo se vuelve un campo de texto (mismo name, así el servidor no cambia);
+    // sin JavaScript esa opción vale "" y el servidor conserva la categoría que traía la fila.
+    document.querySelectorAll('select.categoria').forEach(sel => sel.addEventListener('change', e => {
+        const opcion = e.target.selectedOptions[0];
+        if (!opcion || !opcion.hasAttribute('data-otra')) return;
+        const caja = document.createElement('input');
+        caja.type = 'text';
+        caja.name = sel.name;
+        caja.className = sel.className;
+        caja.style.minWidth = sel.style.minWidth;
+        caja.placeholder = 'Escribe la categoría';
+        caja.setAttribute('list', 'categorias');
+        caja.maxLength = 100;
+        sel.replaceWith(caja);
+        caja.focus();
+    }));
     todos.addEventListener('change', e => {
         cajas.forEach(c => { c.checked = e.target.checked; });
         actualizar();

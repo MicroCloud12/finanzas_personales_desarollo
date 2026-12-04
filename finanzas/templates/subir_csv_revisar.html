@@ -72,8 +72,13 @@
             {% if r.fila.banco != r.fila.descripcion %}<span class="block text-[11px] text-gray-400 pl-2">banco: {{ r.fila.banco }}</span>{% endif %}
         </td>
         <td class="px-4 py-4">
-            <input type="text" name="cat_{{ r.i }}" value="{{ r.fila.categoria }}" list="categorias"
-                   class="w-full px-2 py-1 border border-transparent hover:border-gray-300 focus:border-indigo-400 rounded-md text-sm text-gray-700" style="background:transparent;min-width:9rem">
+            {# Combo con todas tus categorías; "Otra categoría…" lo cambia por un campo de texto (subir_csv_revisar.js) #}
+            <select name="cat_{{ r.i }}" class="categoria w-full px-2 py-1 border border-gray-300 focus:border-indigo-400 focus:outline-none rounded-md text-sm text-gray-700 bg-white" style="min-width:9rem">
+                {% if not r.fila.categoria %}<option value="" selected>(sin categoría)</option>
+                {% elif r.fila.categoria not in categorias %}<option value="{{ r.fila.categoria }}" selected>{{ r.fila.categoria }}</option>{% endif %}
+                {% for c in categorias %}<option value="{{ c }}" {% if c == r.fila.categoria %}selected{% endif %}>{{ c }}</option>{% endfor %}
+                <option value="" data-otra>Otra categoría…</option>
+            </select>
             {% if r.fila.nota %}<span class="block text-[11px] text-amber-700 pl-2">{{ r.fila.nota }}</span>{% endif %}
         </td>
         <td class="px-4 py-4 text-sm text-right font-bold {% if r.fila.tipo == 'INGRESO' %}text-emerald-700{% else %}text-gray-900{% endif %}">{{ r.fila.monto|dinero }}</td>
@@ -102,7 +107,7 @@
     {% endfor %}
 {% endblock %}
 
-{# La lista de categorías para autocompletar; se referencia por id desde cada renglón #}
+{# Autocompletado del campo de texto que aparece al elegir "Otra categoría…" #}
 {% block extra %}<datalist id="categorias">{% for c in categorias %}<option value="{{ c }}">{% endfor %}</datalist>{% endblock %}
 
 {% block javascript %}

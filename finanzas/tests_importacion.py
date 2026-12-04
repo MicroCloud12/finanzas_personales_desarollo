@@ -321,7 +321,10 @@ class AliasComercioTest(TestCase):
         r = self.subir()
         renglones = r.context['renglones']
         self.assertContains(r, 'name="desc_0"')          # descripción y categoría editables
-        self.assertContains(r, 'list="categorias"')
+        self.assertContains(r, '<select name="cat_0"')   # combo con todas las categorías + "Otra categoría…"
+        self.assertContains(r, 'Otra categoría…')
+        self.assertContains(r, '<option value="Mascotas" >Mascotas</option>')
+        self.assertContains(r, '<datalist id="categorias">')
         rides = [x for x in renglones if x['fila']['banco'] == 'SUPER RIDES']
         rara = next(x for x in renglones if x['fila']['descripcion'] == 'TIENDA RARA')
         self.assertEqual(rides[0]['fila']['banco'], 'SUPER RIDES')
