@@ -168,29 +168,37 @@ def estimacion(presupuesto, hoy):
 
 
 def plan_quincenal(presupuestos, hoy):
-    """Cuánto apartar cada quincena para llegar a cada pago, y qué vence antes de la próxima nómina."""
+    """Cuánto apartar cada quincena para llegar a cada pago, y qué vence antes de la próxima nómina.
+
+    `estimado` y `proximo_mes.monto` son el precio real del servicio; en un gasto compartido lo que se
+    aparta, lo que vence y los totales usan solo la parte propia (`mi_parte`, `mi_parte_mes`).
+    """
     nomina = proxima_quincena(hoy)
     anio, mes = mes_siguiente(hoy)
     filas, total, antes, total_mes = [], 0.0, 0.0, 0.0
     for p in presupuestos:
         fecha, monto, paso, facturado = estimacion(p, hoy)
         proximo_mes = prediccion_mes(p, hoy, anio, mes)
-        total_mes += proximo_mes.monto
+        mi_parte = p.mi_parte(monto)
+        mi_parte_mes = p.mi_parte(proximo_mes.monto)
+        total_mes += mi_parte_mes
         if p.es_recurrente:
-            por_quincena = round(monto * DIAS_POR_QUINCENA / max(paso, 1), 2)
+            por_quincena = round(mi_parte * DIAS_POR_QUINCENA / max(paso, 1), 2)
         else:  # un solo pago: lo que falte repartido en las quincenas que quedan
             quincenas = max(1, ((fecha - hoy).days // DIAS_POR_QUINCENA) + 1) if fecha else 1
-            por_quincena = round(monto / quincenas, 2)
+            por_quincena = round(mi_parte / quincenas, 2)
         vence_antes = bool(fecha and fecha < nomina)
-        filas.append({'p': p, 'proximo': fecha, 'estimado': monto, 'cada_dias': paso, 'facturado': facturado,
-                      'por_quincena': por_quincena, 'vence_antes': vence_antes, 'proximo_mes': proximo_mes})
+        filas.append({'p': p, 'proximo': fecha, 'estimado': monto, 'mi_parte': mi_parte, 'cada_dias': paso,
+                      'facturado': facturado, 'por_quincena': por_quincena, 'vence_antes': vence_antes,
+                      'proximo_mes': proximo_mes, 'mi_parte_mes': mi_parte_mes})
         total += por_quincena
         if vence_antes:
-            antes += monto
+            antes += mi_parte
     return {'filas': filas, 'total_quincena': round(total, 2), 'proxima_nomina': nomina,
             'vence_antes': round(antes, 2), 'n_vencen': sum(1 for f in filas if f['vence_antes']),
             'mes_siguiente': nombre_mes(mes), 'total_proximo_mes': round(total_mes, 2),
-            'n_sin_datos': sum(1 for f in filas if f['proximo_mes'].fuente == 'sin_datos')}
+            'n_sin_datos': sum(1 for f in filas if f['proximo_mes'].fuente == 'sin_datos'),
+            'n_compartidos': sum(1 for f in filas if f['p'].es_compartido)}
 
 
 @login_required
@@ -382,7 +390,10 @@ def predecir_recibo_presupuesto(request, presupuesto_id):
 
         nombre = nombre_mes(mes)
         detalle_consumo = f" ({consumo_est})" if consumo_est and consumo_est.upper() != 'N/A' else ""
-        encabezado = f"{presupuesto.categoria}: ${monto_ia:,.2f}{detalle_consumo} estimado para el {fecha_ia:%d/%m/%Y}."
+        mi_parte = presupuesto.mi_parte(monto_ia)
+        detalle_parte = f" Tu parte: ${mi_parte:,.2f} (entre {presupuesto.personas})." if presupuesto.es_compartido else ""
+        encabezado = (f"{presupuesto.categoria}: ${monto_ia:,.2f}{detalle_consumo} estimado para el "
+                      f"{fecha_ia:%d/%m/%Y}.{detalle_parte}")
         mensaje = f"{encabezado} {razonamiento}".strip() if razonamiento else encabezado
         messages.success(request, mensaje)
 
@@ -390,6 +401,7 @@ def predecir_recibo_presupuesto(request, presupuesto_id):
             'success': True,
             'mes': nombre,
             'monto_predicho': monto_ia,
+            'mi_parte': mi_parte,
             'fecha_predicha': fecha_ia.strftime('%Y-%m-%d'),
             'consumo_estimado': consumo_est,
             'razonamiento': razonamiento,

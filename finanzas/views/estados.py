@@ -57,16 +57,17 @@ def _fila_anual(nombre, valores, meses, cerrados, umbral, umbral_pct, es_gasto=T
 
 
 def _presupuestos_por_mes(user, year, meses):
-    """{categoría en minúsculas: (nombre, {mes: monto})}. El presupuesto de un mes concreto manda sobre el recurrente."""
+    """{categoría en minúsculas: (nombre, {mes: monto})}. El presupuesto de un mes concreto manda sobre el recurrente.
+    En un gasto compartido el monto es solo mi parte."""
     por_cat = {}
     for p in Presupuesto.objects.filter(propietario=user).order_by('es_recurrente'):  # específicos primero
         clave = p.categoria.strip().lower()
         nombre, por_mes = por_cat.setdefault(clave, (p.categoria.strip(), {}))
         if p.es_recurrente:
             for m in meses:
-                por_mes.setdefault(m, p.monto_presupuestado)
+                por_mes.setdefault(m, p.monto_mi_parte)
         elif p.anio == year and p.mes in meses:
-            por_mes[p.mes] = p.monto_presupuestado
+            por_mes[p.mes] = p.monto_mi_parte
     return por_cat
 
 

@@ -228,12 +228,12 @@ def datos_presupuesto(request):
                for f in registro_transacciones.objects.gastos_por_categoria(request.user, year, month)}
 
     labels, data_presupuestado, data_real = [], [], []
-    for p in presupuestos:
+    for p in presupuestos:   # en un gasto compartido contra el presupuesto cuenta solo mi parte
         labels.append(p.categoria)
-        data_presupuestado.append(float(p.monto_presupuestado))
+        data_presupuestado.append(float(p.monto_mi_parte))
         real = gastado.get(p.categoria.strip().lower())
         # Si no hay movimientos en esa categoría usamos el monto capturado (recibos estimados por IA)
-        data_real.append(float(real if real is not None else p.monto_real))
+        data_real.append(float(real if real is not None else p.monto_real_mi_parte))
 
     return JsonResponse({
         'labels': labels,

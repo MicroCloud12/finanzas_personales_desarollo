@@ -234,14 +234,24 @@ class PagoAmortizacionForm(forms.ModelForm):
         _aplicar_estilos(self)
 
 class PresupuestoForm(forms.ModelForm):
+    PERSONAS = [(1, 'Solo yo'), (2, '2 personas (mitad cada quien)'), (3, '3 personas'),
+                (4, '4 personas'), (5, '5 personas'), (6, '6 personas')]
+    personas = forms.TypedChoiceField(
+        choices=PERSONAS, coerce=int, required=False, empty_value=1, initial=1,
+        label='¿Entre cuántos se paga?',
+        help_text="Tu parte es el precio real entre las personas; esa es la que cuenta en tu presupuesto y en los totales.",
+    )
+
     class Meta:
         model = Presupuesto
-        fields = ['categoria', 'es_fijo', 'monto_presupuestado', 'monto_real', 'dia_pago', 'es_recurrente', 'mes', 'anio']
+        fields = ['categoria', 'es_fijo', 'monto_presupuestado', 'monto_real', 'personas', 'compartido_con',
+                  'dia_pago', 'es_recurrente', 'mes', 'anio']
         labels = {
             'categoria': 'Concepto / Categoría',
             'es_fijo': 'Es de monto fijo',
             'monto_presupuestado': 'Monto presupuestado',
             'monto_real': 'Último monto real pagado',
+            'compartido_con': '¿Con quién lo compartes?',
             'dia_pago': 'Día de pago del mes (opcional)',
             'es_recurrente': 'Se repite cada mes (recurrente)',
             'mes': 'Mes',
@@ -250,8 +260,9 @@ class PresupuestoForm(forms.ModelForm):
         help_texts = {
             'categoria': "Ej. Renta, Muchacha, Luz, Agua, Internet. Si lleva recibos en Drive, usa el nombre de la carpeta (Recibos/luz).",
             'es_fijo': "Para gastos como renta, muchacha o suscripciones donde tú defines cuánto pagas al mes.",
-            'monto_presupuestado': "Lo que planeas pagar al mes. En los de recibo variable se actualiza al predecir.",
-            'monto_real': "Monto realmente gastado o facturado en este periodo.",
+            'monto_presupuestado': "El precio real del servicio al mes, aunque lo compartas. En los de recibo variable se actualiza al predecir.",
+            'monto_real': "Monto realmente gastado o facturado en este periodo (el total del recibo).",
+            'compartido_con': "Ej. Mamá. Solo para que lo recuerdes; no cambia los cálculos.",
             'dia_pago': "Ej. 29 si lo pagas un día exacto del mes, o déjalo vacío si lo pagas por semana o quincena.",
             'es_recurrente': "Desactívalo solo si es un pago único en el año (ej. Tenencia o Predial).",
             'mes': "Solo para pagos únicos (1-12).",
@@ -280,4 +291,7 @@ class PresupuestoForm(forms.ModelForm):
         if cleaned.get('es_recurrente'):
             cleaned['mes'] = None
             cleaned['anio'] = None
+        if (cleaned.get('personas') or 1) <= 1:        # solo mío: no hay con quién
+            cleaned['personas'] = 1
+            cleaned['compartido_con'] = ''
         return cleaned

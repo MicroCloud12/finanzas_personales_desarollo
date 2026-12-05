@@ -29,7 +29,7 @@ Convenciones por tipo de movimiento::
 import calendar
 from collections import defaultdict
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
@@ -1051,6 +1051,16 @@ class Presupuesto(models.Model):
         null=True, blank=True,
         help_text="Día del mes en que lo pagas (1-31), opcional en gastos de monto fijo."
     )
+    # Gasto compartido: lo guardado y lo pronosticado siempre es el precio real del servicio; contra el
+    # presupuesto y en los totales cuenta la parte propia (precio real / personas).
+    personas = models.PositiveSmallIntegerField(
+        default=1,
+        help_text="Entre cuántas personas se reparte el pago (1 = lo pagas tú solo)."
+    )
+    compartido_con = EncryptedCharField(
+        max_length=100, blank=True, default='',
+        help_text="Con quién lo compartes (ej. Mamá); solo informativo."
+    )
 
     objects = _EncryptedManagerBase()
 
@@ -1062,6 +1072,30 @@ class Presupuesto(models.Model):
     @property
     def usa_monto_fijo(self):
         return bool(self.es_fijo or self.dia_pago)
+
+    @property
+    def es_compartido(self):
+        return (self.personas or 1) > 1
+
+    def mi_parte(self, monto):
+        """Lo que me toca de `monto` (precio real): entre las personas, a centavos. Devuelve el mismo tipo
+        que recibe (Decimal o float); con una sola persona regresa el monto tal cual."""
+        if monto is None:
+            return None
+        n = self.personas or 1
+        if n == 1:
+            return monto
+        if isinstance(monto, Decimal):
+            return (monto / n).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        return round(float(monto) / n, 2)
+
+    @property
+    def monto_mi_parte(self):
+        return self.mi_parte(self.monto_presupuestado or CERO)
+
+    @property
+    def monto_real_mi_parte(self):
+        return self.mi_parte(self.monto_real or CERO)
 
     def validate_unique(self, exclude=None):
         if self.propietario_id:

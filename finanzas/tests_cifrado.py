@@ -103,6 +103,7 @@ class CifradoEnSqlCrudoTest(TestCase):
         pres = Presupuesto.objects.create(
             propietario=self.ana, categoria="Electricidad CFE",
             monto_presupuestado=D("1250.00"), monto_real=D("1190.00"),
+            personas=2, compartido_con="Mamá Lupita",
         )
         recibo = HistorialReciboServicio.objects.create(
             propietario=self.ana, presupuesto=pres, fecha_emision=date(2026, 11, 1),
@@ -124,7 +125,7 @@ class CifradoEnSqlCrudoTest(TestCase):
             ("finanzas_amortizacionpendiente", amort_pend.id, ["datos_json", "nombre_archivo"], ["6500", "tabla_bbva"]),
             ("finanzas_factura", fac.id, ["tienda", "total", "datos_facturacion", "archivo_drive_id"], ["WALMART", "980.40", "XAXX010101000", "drive_file_abc123"]),
             ("finanzas_portfoliohistory", hist_port.id, ["valor_total", "capital_invertido", "ganancia_no_realizada"], ["350", "300", "50"]),
-            ("finanzas_presupuesto", pres.id, ["categoria", "monto_presupuestado", "monto_real"], ["Electricidad", "1250", "1190"]),
+            ("finanzas_presupuesto", pres.id, ["categoria", "monto_presupuestado", "monto_real", "compartido_con"], ["Electricidad", "1250", "1190", "Lupita"]),
             ("finanzas_historialreciboservicio", recibo.id, ["monto_total", "datos_json", "archivo_drive_id"], ["1190", "310 kWh", "cfe_nov_2026"]),
             ("finanzas_aliascomercio", alias.id, ["texto_banco", "descripcion", "categoria"], ["UBER", "Transporte"]),
         ]

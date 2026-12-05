@@ -315,6 +315,95 @@ class PaginaPresupuestoTest(TestCase):
         self.assertIsNone(self.renta.dia_pago)
 
 
+class GastoCompartidoTest(TestCase):
+    """Servicio que se paga entre varios (ej. la luz con mamá): se guarda y se muestra el precio real, pero
+    contra el presupuesto y en los totales cuenta solo la parte propia (precio real / personas). Con una
+    persona, que es el valor por omisión, todo sigue exactamente igual."""
+
+    def setUp(self):
+        self.user = User.objects.create_user('mau', password='x')
+        crear = lambda **kw: Presupuesto.objects.create(propietario=self.user, **kw)
+        self.renta = crear(categoria='Renta', monto_presupuestado=D('9777'), dia_pago=29)
+        self.luz = crear(categoria='Luz', monto_presupuestado=D('1200'), monto_real=D('1100'), dia_pago=25,
+                         personas=2, compartido_con='Mamá')
+        self.client.login(username='mau', password='x')
+
+    def test_mi_parte_divide_a_centavos_y_respeta_el_tipo(self):
+        self.assertEqual(self.luz.mi_parte(D('1201')), D('600.50'))
+        self.assertEqual(self.luz.mi_parte(1201.0), 600.5)
+        self.assertEqual((self.luz.monto_mi_parte, self.luz.monto_real_mi_parte), (D('600.00'), D('550.00')))
+        self.assertIsNone(self.luz.mi_parte(None))
+        tres = Presupuesto(propietario=self.user, categoria='Agua', monto_presupuestado=D('100'), personas=3)
+        self.assertEqual(tres.monto_mi_parte, D('33.33'))
+        self.assertTrue(self.luz.es_compartido)
+        # Lo que ya existía: una persona, sin con quién, y el monto no se toca
+        self.renta.refresh_from_db()
+        self.assertEqual((self.renta.personas, self.renta.compartido_con, self.renta.es_compartido), (1, '', False))
+        self.assertEqual(self.renta.mi_parte(D('9777')), D('9777'))
+        self.assertEqual(self.renta.monto_mi_parte, D('9777'))
+
+    def test_plan_aparta_y_suma_solo_mi_parte(self):
+        plan = plan_quincenal(Presupuesto.objects.filter(propietario=self.user).order_by('id'), HOY)
+        por = {f['p'].categoria: f for f in plan['filas']}
+        self.assertEqual((por['Luz']['estimado'], por['Luz']['mi_parte']), (1200.0, 600.0))
+        self.assertEqual(por['Luz']['por_quincena'], 300.0)                           # mitad de mis $600 al mes
+        self.assertEqual((por['Luz']['proximo_mes'].monto, por['Luz']['mi_parte_mes']), (1200.0, 600.0))
+        self.assertEqual((por['Renta']['mi_parte'], por['Renta']['por_quincena']), (9777.0, 4888.5))
+        self.assertEqual(plan['total_quincena'], 4888.5 + 300)
+        self.assertEqual(plan['total_proximo_mes'], 9777 + 600)
+        self.assertTrue(por['Luz']['vence_antes'])                                     # 25/11 cae antes del 28/11
+        self.assertEqual((plan['vence_antes'], plan['n_compartidos']), (600.0, 1))
+
+    def test_la_pagina_muestra_el_precio_real_y_mi_parte(self):
+        r = self.client.get(reverse('presupuesto'))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, '600.00')                 # mi parte del estimado
+        self.assertContains(r, 'precio real $1,200.00')  # el precio real sigue visible
+        self.assertContains(r, '550.00')                 # mi parte del último recibo
+        self.assertContains(r, 'recibo $1,100.00')
+        self.assertContains(r, 'con Mamá')
+        self.assertContains(r, 'solo cuenta tu parte')
+        self.assertEqual(r.context['total_quincena'], 4888.5 + 300)
+        self.assertEqual(r.context['total_proximo_mes'], 9777 + 600)
+
+    def test_formulario_guarda_entre_cuantos_y_con_quien(self):
+        datos = {'modo_selector': '1', 'categoria': 'Gas', 'es_fijo': 'on', 'monto_presupuestado': '800',
+                 'monto_real': '0', 'dia_pago': '', 'es_recurrente': 'on', 'personas': '2', 'compartido_con': 'Mamá'}
+        r = self.client.post(reverse('crear_presupuesto'), datos, follow=True)
+        self.assertRedirects(r, reverse('presupuesto'))
+        gas = Presupuesto.objects.filter(propietario=self.user).exclude(id__in=[self.renta.id, self.luz.id]).get()
+        self.assertEqual((gas.personas, gas.compartido_con, gas.monto_presupuestado), (2, 'Mamá', D('800')))
+        self.assertEqual(gas.monto_mi_parte, D('400.00'))
+        self.assertContains(r, '400.00')
+        self.assertContains(r, 'precio real $800.00')
+        # Si vuelve a ser solo mío, se limpia con quién
+        self.client.post(reverse('editar_presupuesto', args=[gas.id]), {**datos, 'personas': '1'})
+        gas.refresh_from_db()
+        self.assertEqual((gas.personas, gas.compartido_con), (1, ''))
+        # Sin el campo (como los formularios de antes) queda en 1; fuera del selector no se acepta
+        sin = {k: v for k, v in datos.items() if k not in ('personas', 'compartido_con')}
+        form = PresupuestoForm(sin)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data['personas'], 1)
+        self.assertFalse(PresupuestoForm({**datos, 'personas': '7'}).is_valid())
+        self.assertFalse(PresupuestoForm({**datos, 'personas': '0'}).is_valid())
+        pagina = self.client.get(reverse('editar_presupuesto', args=[self.luz.id]))
+        self.assertContains(pagina, 'bloque-compartido-con')
+        self.assertContains(pagina, '<option value="2" selected>')
+
+    def test_dashboard_y_estado_de_resultados_usan_mi_parte(self):
+        from .views.estados import _presupuestos_por_mes
+        r = self.client.get(reverse('api_datos_presupuesto'), {'year': 2026, 'month': 12})
+        self.assertEqual(r.status_code, 200)
+        d = r.json()
+        datos = dict(zip(d['labels'], zip(d['presupuestado'], d['real'])))
+        self.assertEqual(datos['Luz'], (600.0, 550.0))       # sin movimientos de luz: mi mitad del último recibo
+        self.assertEqual(datos['Renta'][0], 9777.0)
+        por_mes = _presupuestos_por_mes(self.user, 2026, [11, 12])
+        self.assertEqual(por_mes['luz'], ('Luz', {11: D('600.00'), 12: D('600.00')}))
+        self.assertEqual(por_mes['renta'][1][12], D('9777'))
+
+
 class LoteDeRecibosTest(TestCase):
     """Un lote de Drive que murió a medias no debe bloquear los clics siguientes: solo se reutiliza
     el grupo en curso si sigue dentro de su plazo."""
