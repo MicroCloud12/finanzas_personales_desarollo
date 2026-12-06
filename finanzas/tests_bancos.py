@@ -22,7 +22,7 @@ from .bancos import Belvo, ErrorProveedor, ProveedorNoConfigurado, Syncfy, norma
 from .bancos.base import NOTA_PAGO_TARJETA, NOTA_SIN_CATEGORIA, NOTA_TRANSFERENCIA
 from .bancos.models import ConexionBancaria, CuentaVinculada, UsuarioProveedor
 from .bancos.sincronizacion import fecha_desde, importar_nuevos, registrar_cuentas, traer_movimientos
-from .bancos.syncfy import AMBIENTE_PRODUCCION, AMBIENTE_SANDBOX, ZONA_BANCOS
+from .bancos.syncfy import AMBIENTE_PRODUCCION, AMBIENTE_SANDBOX, ZONA_BANCOS, _fecha_hora
 from .importacion import leer_csv
 from .models import AliasComercio, Cuenta, Deuda, registro_transacciones
 
@@ -630,6 +630,14 @@ MOVIMIENTOS_SYNCFY = [
 N_SYNCFY = 5   # s1, s2, s3, s4, s6
 
 
+DT_REFRESH = ts_sf(hace(1), 23)   # Syncfy entró al banco anoche a las 23:00
+
+
+def credencial_syncfy(twofa=0, ambiente=AMBIENTE_SANDBOX, code=200, can_sync=1, dt_refresh=DT_REFRESH):
+    return {'id_credential': ID_CRED, 'is_twofa': twofa, 'can_sync': can_sync, 'code': code, 'id_environment': ambiente,
+            'dt_refresh': dt_refresh, 'is_authorized': 1, 'ready_in': 0 if can_sync else 240}
+
+
 def respuestas_syncfy(movimientos=None, cuentas=None, usuario_existente=False, twofa=0, ambiente=AMBIENTE_SANDBOX):
     movimientos = MOVIMIENTOS_SYNCFY if movimientos is None else movimientos
     cuentas = CUENTAS_SYNCFY if cuentas is None else cuentas
@@ -650,8 +658,10 @@ def respuestas_syncfy(movimientos=None, cuentas=None, usuario_existente=False, t
         ('POST', '/v1/users'): sobre({'id_user': ID_USER, 'id_external': 'finanzas-1', 'name': 'finanzas-1'}),
         ('POST', '/v1/sessions'): sobre({'token': 'tok-sesion'}),
         ('GET', '/v1/accounts'): sobre(cuentas),
-        ('GET', '/v1/credentials'): sobre([{'id_credential': ID_CRED, 'is_twofa': twofa, 'can_sync': 1, 'id_environment': ambiente}]),
-        ('PUT', f'/v1/credentials/{ID_CRED}/pulls'): sobre({'id_credential': ID_CRED, 'id_job': 'job-1'}),
+        ('GET', '/v1/credentials'): sobre([credencial_syncfy(twofa=twofa, ambiente=ambiente)]),
+        ('PUT', f'/v1/credentials/{ID_CRED}/pulls'): sobre({'id_credential': ID_CRED, 'id_job': 'job-1',
+                                                           'status': f'https://sync.paybook.com/v1/jobs/job-1/status'}),
+        ('GET', '/v1/jobs/job-1/status'): sobre([{'code': 100}, {'code': 102}, {'code': 200}]),
         ('GET', '/v1/transactions'): transacciones,
         ('DELETE', f'/v1/credentials/{ID_CRED}'): sobre(True),
         ('GET', '/v1/catalogues/organizations/sites'): sobre([
@@ -839,9 +849,12 @@ class SyncfyClienteTest(BaseSyncfy):
         self.assertNotIn('INTERESES', por_banco)
         self.assertNotIn('BORRADA', por_banco)
         self.assertNotIn('VIEJA', por_banco)
-        # Pidió refrescar la credencial (sin 2FA) y las transacciones del periodo, todo con la sesión del usuario
+        # Pidió refrescar la credencial (sin 2FA), esperó a que el job terminara, releyó la credencial y pidió
+        # las transacciones del periodo, todo con la sesión del usuario
         self.assertEqual(self.sesion.rutas(), [('POST', '/v1/sessions'), ('GET', '/v1/credentials'),
-                                               ('PUT', f'/v1/credentials/{ID_CRED}/pulls'), ('GET', '/v1/transactions')])
+                                               ('PUT', f'/v1/credentials/{ID_CRED}/pulls'), ('GET', '/v1/jobs/job-1/status'),
+                                               ('GET', '/v1/credentials'), ('GET', '/v1/transactions')])
+        self.assertIn(f'acaba de revisar el banco (último dato del banco en Syncfy: {_fecha_hora(DT_REFRESH)})', self.syncfy.aviso)
         params = self.sesion.llamadas[-1][2]['params']
         self.assertEqual((params['id_credential'], params['dt_transaction_from'], params['skip']), (ID_CRED, ts_sf(hace(30), 0), 0))
         self.assertEqual(datetime.fromtimestamp(params['dt_transaction_to'], tz=ZONA_BANCOS).date(), HOY)
@@ -854,6 +867,81 @@ class SyncfyClienteTest(BaseSyncfy):
         sesion = SesionFalsa(respuestas_syncfy(twofa=1), host='syncfy.com')
         syncfy_falso(sesion)().movimientos(LINK_SYNCFY, hace(30), self.mapeo)
         self.assertNotIn(('PUT', f'/v1/credentials/{ID_CRED}/pulls'), sesion.rutas())
+
+    def test_espera_a_que_termine_el_refresco_antes_de_leer(self):
+        """El pull de Syncfy tarda 30-60 s: se consulta el job hasta que sale de 1xx y solo entonces se leen
+        las transacciones (antes se leían 2 s después de pedirlo y lo nuevo salía hasta la siguiente vez)."""
+        pasos = [[{'code': 100}], [{'code': 100}, {'code': 101}], [{'code': 100}, {'code': 101}, {'code': 102}],
+                 [{'code': 100}, {'code': 101}, {'code': 102}, {'code': 200}]]
+        consultas = []
+
+        def estado_job(url, kwargs):
+            consultas.append(url)
+            return sobre(pasos[min(len(consultas), len(pasos)) - 1])
+
+        self.sesion.respuestas[('GET', '/v1/jobs/job-1/status')] = estado_job
+        with patch('finanzas.bancos.syncfy.INTERVALO_REFRESCO', 0):
+            filas = self.syncfy.movimientos(LINK_SYNCFY, hace(30), self.mapeo)
+        self.assertEqual(len(filas), N_SYNCFY)
+        self.assertEqual(len(consultas), 4)                                    # 100, 101, 102 y por fin 200
+        rutas = self.sesion.rutas()
+        self.assertLess(rutas.index(('GET', '/v1/jobs/job-1/status')), rutas.index(('GET', '/v1/transactions')))
+        self.assertIn('acaba de revisar el banco', self.syncfy.aviso)
+
+    def test_si_el_refresco_no_termina_a_tiempo_lee_lo_que_hay_y_avisa(self):
+        self.sesion.respuestas[('GET', '/v1/jobs/job-1/status')] = sobre([{'code': 100}])
+        lecturas = []
+
+        def credencial(url, kwargs):
+            lecturas.append(url)
+            return sobre([credencial_syncfy(code=200 if len(lecturas) == 1 else 102, can_sync=1 if len(lecturas) == 1 else 0)])
+
+        self.sesion.respuestas[('GET', '/v1/credentials')] = credencial
+        with patch('finanzas.bancos.syncfy.ESPERA_REFRESCO', 0):
+            filas = self.syncfy.movimientos(LINK_SYNCFY, hace(30), self.mapeo)
+        self.assertEqual(len(filas), N_SYNCFY)                                 # lo que Syncfy ya tenía
+        self.assertEqual(self.sesion.rutas().count(('GET', '/v1/jobs/job-1/status')), 1)
+        self.assertIn('sigue revisando el banco', self.syncfy.aviso)
+        self.assertIn('vuelve a sincronizar en un minuto', self.syncfy.aviso)
+
+    def test_si_hace_poco_se_refresco_no_pide_otro_pull(self):
+        # can_sync 0 y ya terminado: Syncfy no deja otro pull en 5 minutos; se lee lo que hay
+        self.sesion.respuestas[('GET', '/v1/credentials')] = sobre([credencial_syncfy(can_sync=0, code=200)])
+        self.assertEqual(len(self.syncfy.movimientos(LINK_SYNCFY, hace(30), self.mapeo)), N_SYNCFY)
+        self.assertNotIn(('PUT', f'/v1/credentials/{ID_CRED}/pulls'), self.sesion.rutas())
+        self.assertIn('hace menos de 5 minutos', self.syncfy.aviso)
+        # can_sync 0 y en curso (otro refresco corriendo): se espera a que la credencial salga de 1xx
+        lecturas = []
+
+        def credencial(url, kwargs):
+            lecturas.append(url)
+            return sobre([credencial_syncfy(can_sync=0, code=102 if len(lecturas) < 3 else 200)])
+
+        sesion = SesionFalsa(respuestas_syncfy(), host='syncfy.com')
+        sesion.respuestas[('GET', '/v1/credentials')] = credencial
+        s = syncfy_falso(sesion)()
+        with patch('finanzas.bancos.syncfy.INTERVALO_REFRESCO', 0):
+            self.assertEqual(len(s.movimientos(LINK_SYNCFY, hace(30), self.mapeo)), N_SYNCFY)
+        self.assertNotIn(('PUT', f'/v1/credentials/{ID_CRED}/pulls'), sesion.rutas())
+        self.assertGreaterEqual(len(lecturas), 3)
+        self.assertIn('hace menos de 5 minutos', s.aviso)
+
+    def test_si_el_banco_rechaza_el_refresco_avisa_y_lee_lo_que_hay(self):
+        lecturas = []
+
+        def credencial(url, kwargs):
+            lecturas.append(url)
+            return sobre([credencial_syncfy(code=200 if len(lecturas) == 1 else 401)])
+
+        self.sesion.respuestas[('GET', '/v1/credentials')] = credencial
+        self.sesion.respuestas[('GET', '/v1/jobs/job-1/status')] = sobre([{'code': 100}, {'code': 401}])
+        self.assertEqual(len(self.syncfy.movimientos(LINK_SYNCFY, hace(30), self.mapeo)), N_SYNCFY)
+        self.assertIn('no pudo actualizar el banco (código 401', self.syncfy.aviso)
+        # Credencial con 2FA: ni pull ni aviso
+        sesion = SesionFalsa(respuestas_syncfy(twofa=1), host='syncfy.com')
+        s = syncfy_falso(sesion)()
+        s.movimientos(LINK_SYNCFY, hace(30), self.mapeo)
+        self.assertEqual(s.aviso, '')
 
     def test_si_la_sesion_caduca_abre_otra_y_reintenta(self):
         intentos = []
@@ -951,6 +1039,8 @@ class VistasSyncfyTest(BaseSyncfy):
         self.assertEqual(r.status_code, 200)
         self.assertTemplateUsed(r, 'subir_csv_revisar.html')
         self.assertContains(r, 'Acme Bank · Normal vía Syncfy')
+        self.assertIn(f'último dato del banco en Syncfy: {_fecha_hora(DT_REFRESH)}',
+                      [str(m) for m in get_messages(r.wsgi_request)][0])
         self.assertEqual((r.context['nuevos'], r.context['repetidos'], r.context['por_revisar']), (N_SYNCFY, 0, N_SYNCFY))
         pendiente = self.client.session['csv_pendiente']
         datos = {'fila': [str(i) for i in range(N_SYNCFY)]}
@@ -986,6 +1076,7 @@ class VistasSyncfyTest(BaseSyncfy):
         salida = StringIO()
         call_command('sincronizar_bancos', '--usuario', 'mau', stdout=salida)
         self.assertIn(f'Total guardados: {N_SYNCFY}', salida.getvalue())
+        self.assertIn(f'último dato del banco en Syncfy: {_fecha_hora(DT_REFRESH)}', salida.getvalue())
         self.assertEqual(registro_transacciones.objects.filter(propietario=self.user).count(), N_SYNCFY)
         call_command('sincronizar_bancos', '--usuario', 'mau', '--desde', hace(30).isoformat(), stdout=salida)
         self.assertIn('Total guardados: 0', salida.getvalue())

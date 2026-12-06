@@ -134,6 +134,7 @@ class ProveedorBancario(ABC):
     variables = ()         # variables de entorno con sus llaves (la pantalla las nombra si faltan)
     configurado = True     # ¿tiene sus llaves? (False -> la pantalla explica qué variables faltan)
     es_sandbox = False     # ¿apunta a un ambiente de prueba con bancos ficticios?
+    aviso = ""             # tras `movimientos`: texto para el usuario (de cuándo son los datos del banco…) o vacío
 
     @abstractmethod
     def instituciones(self) -> list[Institucion]:

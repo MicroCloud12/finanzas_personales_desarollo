@@ -22,7 +22,7 @@ from datetime import date
 from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError
 
-from finanzas.bancos import ErrorProveedor
+from finanzas.bancos import ErrorProveedor, obtener_proveedor
 from finanzas.bancos.models import ConexionBancaria
 from finanzas.bancos.sincronizacion import importar_nuevos, traer_movimientos
 
@@ -62,16 +62,17 @@ class Command(BaseCommand):
             if not c.cuentas_mapeadas():
                 self.stdout.write(self.style.WARNING(f"[{c.id}] {c.nombre_banco}: sin cuentas ligadas; ligarlas en la pantalla."))
                 continue
+            proveedor = obtener_proveedor(c.proveedor)
             try:
                 if opts['solo_ver']:
-                    filas, iguales, d = traer_movimientos(c, desde)
+                    filas, iguales, d = traer_movimientos(c, desde, proveedor=proveedor)
                     nuevas = [f for f, igual in zip(filas, iguales) if igual is None]
                     self.stdout.write(f"[{c.id}] {c.nombre_banco} desde {d}: {len(filas)} movimientos, "
                                       f"{len(filas) - len(nuevas)} parecen ya registrados, {len(nuevas)} nuevos (no se guardó nada):")
                     for f in nuevas:
                         self._fila(f)
                 else:
-                    r = importar_nuevos(c, desde)
+                    r = importar_nuevos(c, desde, proveedor=proveedor)
                     total += r['insertados']
                     texto = (f"[{c.id}] {c.nombre_banco} desde {r['desde']}: {r['traidos']} movimientos, "
                              f"{r['repetidos']} parecen ya registrados, {r['insertados']} guardados")
@@ -82,6 +83,8 @@ class Command(BaseCommand):
                         self.stdout.write(self.style.WARNING(f"    la cuenta '{nombre}' ({n}) no existe: quedaron sin cuenta"))
                     for f in r['filas']:
                         self._fila(f)
+                if proveedor.aviso:
+                    self.stdout.write(f"    {proveedor.aviso}")
             except ErrorProveedor as e:
                 self.stdout.write(self.style.ERROR(f"[{c.id}] {c.nombre_banco}: {e}"))
         if not opts['solo_ver']:

@@ -23,10 +23,18 @@ nunca el navegador).
 Supuestos sobre la API (todo en este archivo): el `amount` de una transacción viene con signo
 (negativo = cargo, positivo = abono) y `dt_transaction` es un timestamp UNIX; el día se toma en la
 zona horaria de México.
+
+Refresco: Syncfy guarda una copia de lo que vio en el banco (la renueva sola una vez al día, de noche).
+Antes de leer movimientos se le pide que vuelva a entrar al banco (PUT /pulls); eso es un "job" que tarda
+30-60 s, así que se espera a que termine (hasta ESPERA_REFRESCO) para que esta misma sincronización traiga
+lo que el banco muestre ahora. Lo que el banco todavía no lista (p. ej. compras y retiros de hoy o de
+ayer que Santander aplica después) no aparece aunque el saldo ya lo descuente; `aviso` se lo explica al
+usuario con la fecha del último dato de Syncfy.
 """
 import logging
 import os
 import re
+import time as reloj
 from datetime import date, datetime, time, timedelta, timezone
 
 import requests
@@ -39,6 +47,8 @@ logger = logging.getLogger(__name__)
 URL_API = "https://opendata-api.syncfy.com"
 TIEMPO_ESPERA = 60      # segundos
 POR_PAGINA = 500        # Syncfy pagina con skip/limit
+ESPERA_REFRESCO = 40    # segundos máximos que se espera a que termine el refresco del banco (gunicorn corta a los 60)
+INTERVALO_REFRESCO = 3  # segundos entre consultas del estado del refresco
 TIPO_ORGANIZACION_BANCO = "56cf4f5b784806cf028b4568"
 # Ambientes de Syncfy (ids que usa su propio panel; las credenciales traen id_environment)
 AMBIENTE_SANDBOX = "574894bf7848066d138b4570"
@@ -278,7 +288,7 @@ class Syncfy(ProveedorBancario):
     def movimientos(self, link_id, desde, cuentas_por_id, hasta=None):
         hasta = hasta or date.today()
         id_user, id_credential = self._partes(link_id)
-        self._refrescar(id_user, id_credential)
+        self.aviso = self._refrescar(id_user, id_credential)
         params = {"id_credential": id_credential, "dt_transaction_from": _timestamp(desde),
                   "dt_transaction_to": _timestamp(hasta, fin_del_dia=True)}
         filas = []
@@ -292,18 +302,46 @@ class Syncfy(ProveedorBancario):
         return filas
 
     def _refrescar(self, id_user, id_credential):
-        """Le pide a Syncfy que vuelva a entrar al banco por movimientos nuevos. Es asíncrono: lo que
-        traiga aparece en esta o en la siguiente sincronización. Solo para credenciales que pueden
-        sincronizarse solas (las de token/2FA se actualizan desde el widget) y nunca detiene la
-        sincronización si falla (límite de 5 minutos entre pulls, banco en mantenimiento…)."""
+        """Le pide a Syncfy que vuelva a entrar al banco por movimientos nuevos y espera (hasta
+        ESPERA_REFRESCO segundos) a que termine, para leer después lo que el banco muestre ahora y no la
+        copia de la noche anterior. Solo para credenciales que pueden sincronizarse solas (las de
+        token/2FA se actualizan desde el widget) y nunca detiene la sincronización si falla (límite de
+        5 minutos entre pulls, banco en mantenimiento…). Devuelve el aviso para el usuario: de cuándo es
+        el último dato que Syncfy tiene del banco y cómo quedó el refresco."""
         try:
-            creds = self._pedir_usuario(id_user, "GET", "/v1/credentials", params={"id_credential": id_credential}) or []
-            cred = next((c for c in creds if isinstance(c, dict) and c.get("id_credential") == id_credential), None)
-            if cred is None or cred.get("is_twofa") or not cred.get("can_sync", 1):
-                return
-            self._pedir_usuario(id_user, "PUT", f"/v1/credentials/{id_credential}/pulls")
+            cred = self._credencial(id_user, id_credential)
+            if cred is None or cred.get("is_twofa"):
+                return ""
+            if not cred.get("can_sync", 1):
+                # Hace menos de 5 minutos se pidió otro refresco: si sigue en curso, se le espera.
+                if _en_curso(cred.get("code")):
+                    self._esperar(lambda: (self._credencial(id_user, id_credential) or {}).get("code"))
+                    cred = self._credencial(id_user, id_credential) or cred
+                return _aviso(cred, pedido=False)
+            job = self._pedir_usuario(id_user, "PUT", f"/v1/credentials/{id_credential}/pulls") or {}
+            id_job = job.get("id_job") if isinstance(job, dict) else None
+            if id_job:
+                self._esperar(lambda: _codigo_job(self._pedir_usuario(id_user, "GET", f"/v1/jobs/{id_job}/status")))
+            cred = self._credencial(id_user, id_credential) or cred
+            return _aviso(cred, pedido=True)
         except ErrorProveedor as e:
             logger.info("Syncfy no refrescó la credencial %s: %s", id_credential, e)
+            return ""
+
+    def _credencial(self, id_user, id_credential):
+        creds = self._pedir_usuario(id_user, "GET", "/v1/credentials", params={"id_credential": id_credential}) or []
+        return next((c for c in creds if isinstance(c, dict) and c.get("id_credential") == id_credential), None)
+
+    @staticmethod
+    def _esperar(codigo_actual):
+        """Consulta `codigo_actual()` cada INTERVALO_REFRESCO segundos hasta que deje de estar en curso
+        (códigos 1xx) o se agote ESPERA_REFRESCO. Devuelve el último código visto."""
+        limite = reloj.monotonic() + ESPERA_REFRESCO
+        codigo = codigo_actual()
+        while _en_curso(codigo) and reloj.monotonic() < limite:
+            reloj.sleep(INTERVALO_REFRESCO)
+            codigo = codigo_actual()
+        return codigo
 
     @staticmethod
     def _movimiento(t, cuentas_por_id, desde, hasta):
@@ -363,3 +401,47 @@ def _fecha(ts):
         return datetime.fromtimestamp(int(ts), tz=ZONA_BANCOS).date()
     except (TypeError, ValueError, OverflowError, OSError):
         return None
+
+
+def _fecha_hora(ts):
+    try:
+        return datetime.fromtimestamp(int(ts), tz=ZONA_BANCOS).strftime("%d/%m/%Y %H:%M")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
+
+
+def _en_curso(codigo):
+    """Códigos de credencial/job de Syncfy: 1xx en progreso, 2xx terminó bien, 4xx/5xx falló (410 = espera token)."""
+    try:
+        return 100 <= int(codigo) < 200
+    except (TypeError, ValueError):
+        return False
+
+
+def _codigo_job(estado):
+    """GET /v1/jobs/{id}/status devuelve la lista de pasos [{code: 100}, {code: 102}, {code: 200}]: el último manda."""
+    pasos = estado if isinstance(estado, list) else [estado]
+    pasos = [p for p in pasos if isinstance(p, dict) and p.get("code") is not None]
+    return pasos[-1]["code"] if pasos else None
+
+
+def _aviso(cred, pedido):
+    """Texto para el usuario sobre el refresco: de cuándo es el último dato que Syncfy tiene del banco
+    (dt_refresh) y si la revisión de ahora terminó, sigue en curso o falló."""
+    codigo = cred.get("code")
+    ultimo = _fecha_hora(cred.get("dt_refresh"))
+    datos = f"último dato del banco en Syncfy: {ultimo}" if ultimo else "Syncfy aún no tiene datos del banco"
+    if _en_curso(codigo):
+        return (f"Syncfy sigue revisando el banco ({datos}); vuelve a sincronizar en un minuto para traer "
+                "lo que encuentre.")
+    try:
+        fallo = int(codigo) >= 400
+    except (TypeError, ValueError):
+        fallo = False
+    if fallo:
+        return (f"Syncfy no pudo actualizar el banco (código {codigo}; {datos}). Si persiste, desvincula y "
+                "vuelve a vincular el banco.")
+    if pedido:
+        return (f"Syncfy acaba de revisar el banco ({datos}). Lo que el banco todavía no lista (compras y "
+                "retiros de hoy o de ayer que aplica después) aparecerá en una próxima sincronización.")
+    return f"Syncfy revisó el banco hace menos de 5 minutos ({datos})."

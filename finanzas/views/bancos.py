@@ -176,11 +176,14 @@ def sincronizar_banco(request, conexion_id):
         messages.warning(request, f"Primero dime a qué cuentas tuyas corresponden las de {conexion.nombre_banco}.")
         return redirect('mapear_cuentas_banco', conexion.id)
     desde = _fecha(request.POST.get('desde'))
+    proveedor = obtener_proveedor(conexion.proveedor)
     try:
-        filas, iguales, desde = traer_movimientos(conexion, desde)
+        filas, iguales, desde = traer_movimientos(conexion, desde, proveedor=proveedor)
     except ErrorProveedor as e:
         messages.error(request, f"No pude traer los movimientos de {conexion.nombre_banco}: {e}")
         return redirect('bancos_conectados')
+    if proveedor.aviso:
+        messages.info(request, proveedor.aviso)
     nombre = f"{conexion.nombre_banco} vía {conexion.etiqueta_proveedor} · del {desde:%d/%m/%Y} al {date.today():%d/%m/%Y}"
     if not filas:
         messages.info(request, f"{nombre}: el banco no reporta movimientos nuevos en ese periodo.")

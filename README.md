@@ -191,7 +191,10 @@ arma el servidor.
    se puede cambiar) y los muestra en la pantalla de revisión. Lo que parece ya registrado (mismo monto,
    misma dirección, fecha ±3 días) llega desmarcado, igual que con un CSV. Antes de pedirlos, la app le
    pide a Syncfy que vuelva a entrar al banco (solo en credenciales sin token/2FA; Syncfy limita a un
-   pull cada 5 minutos y es asíncrono, así que lo nuevo puede aparecer hasta la siguiente sincronización).
+   pull cada 5 minutos) y espera a que termine (hasta 40 s) para traer lo que el banco muestra ahora; un
+   mensaje dice de cuándo es el último dato que Syncfy tiene del banco. Lo que el banco todavía no lista
+   (Santander aplica compras y retiros de cajero horas o un día hábil después, aunque el saldo ya los
+   descuente) aparece en una sincronización posterior; no es un filtro de la app.
 4. Volver a sincronizar no duplica: la pantalla marca los repetidos y `importar` omite lo que ya está.
 
 Por terminal, sin pantalla (guarda solo lo que no parece ya registrado):
