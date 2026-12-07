@@ -115,12 +115,22 @@ class AgentReadinessTest(TestCase):
         self.assertIn('</.well-known/mcp/server-card.json>; rel="service-desc"', link_header)
 
     def test_13_webmcp_tools_registered_on_page_load(self):
+        from django.contrib.staticfiles import finders
         res = self.client.get('/')
         html = res.content.decode('utf-8')
-        self.assertIn('navigator.modelContext', html)
-        self.assertIn('registerTool', html)
-        self.assertIn('inputSchema', html)
-        self.assertIn('execute', html)
+        # El registro de herramientas vive en static/js/webmcp.js; la página solo le deja los datos en #webmcp-data
+        self.assertIn('js/webmcp.js', html)
+        datos = json.loads(re.search(r'<script id="webmcp-data" type="application/json">(.*?)</script>', html, re.S).group(1))
+        self.assertEqual(set(datos), {'plans', 'organization', 'email', 'urls'})
+        self.assertEqual({p['id'] for p in datos['plans']}, {'gratis', 'personal', 'pro'})
+        self.assertEqual(set(datos['urls']), {'home', 'about', 'contact', 'register', 'login', 'privacy', 'terms', 'llms_txt', 'mcp_server_card'})
+        with open(finders.find('js/webmcp.js'), encoding='utf-8') as f:
+            js = f.read()
+        self.assertIn('navigator.modelContext', js)
+        self.assertIn('registerTool', js)
+        self.assertIn('inputSchema', js)
+        self.assertIn('execute', js)
+        self.assertIn('webmcp-data', js)
         self.assertIn('toolname="send_contact_question"', html)
         self.assertIn('tooldescription="', html)
 
