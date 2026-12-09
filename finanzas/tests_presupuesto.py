@@ -5,13 +5,14 @@ Correr:  python manage.py test finanzas.tests_presupuesto
 """
 from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 
 from .forms import PresupuestoForm
-from .models import HistorialReciboServicio, Presupuesto, registro_transacciones
+from .models import ApartadoPresupuesto, HistorialReciboServicio, Presupuesto, registro_transacciones
 from .services.prediccion import Recibo, cadencia_dias, estimar_para_fecha, pagos_en_mes, prediccion_variable
 from .views.presupuesto import estimacion, plan_quincenal, prediccion_mes, proxima_quincena, recibos_del_libro
 
@@ -220,7 +221,9 @@ class PaginaPresupuestoTest(TestCase):
             'frecuencia_dias': 30,
             'razonamiento': 'En diciembre baja el consumo de agua por invierno respecto al pico de $1,029.',
         }
-        with patch('finanzas.views.presupuesto.get_gemini_service', return_value=ia_mock):
+        # Fecha fija: la fecha predicha (8/12) debe ser posterior a "hoy", si no el servidor la descarta
+        with patch('finanzas.views.presupuesto.get_gemini_service', return_value=ia_mock), \
+             patch('finanzas.views.presupuesto.timezone.localdate', return_value=HOY):
             r = self.client.get(reverse('predecir_recibo_presupuesto', args=[agua.id]), HTTP_X_REQUESTED_WITH='XMLHttpRequest')
         self.assertEqual(r.status_code, 200)
         prompt_name, _, ctx_json = ia_mock.extract_from_text.call_args[0]
@@ -236,7 +239,8 @@ class PaginaPresupuestoTest(TestCase):
         self.assertEqual((agua.monto_presupuestado, agua.fecha_proximo_recibo), (D('710.00'), date(2026, 12, 8)))
 
         # Al recargar la tabla debe respetarse el pronóstico IA ($710.00, 30 días), no pisarlo con la regresión lineal
-        pagina = self.client.get(reverse('presupuesto'))
+        with patch('finanzas.views.presupuesto.timezone.localdate', return_value=HOY):
+            pagina = self.client.get(reverse('presupuesto'))
         self.assertContains(pagina, '710.00')
         self.assertContains(pagina, 'pronóstico IA')
         fila_agua = next(f for f in pagina.context['filas'] if f['p'].id == agua.id)
@@ -402,6 +406,156 @@ class GastoCompartidoTest(TestCase):
         por_mes = _presupuestos_por_mes(self.user, 2026, [11, 12])
         self.assertEqual(por_mes['luz'], ('Luz', {11: D('600.00'), 12: D('600.00')}))
         self.assertEqual(por_mes['renta'][1][12], D('9777'))
+
+
+class ApartadosTest(TestCase):
+    """Columna "Apartado": lo que vas juntando para el siguiente pago de cada concepto se refleja en la media dona
+    contra su Estimado (el pronóstico IA o el monto fijo, mi parte), avisa cuando ya hay para pagarlo y
+    "Ya lo pagué" vacía lo apartado para empezar a juntar el siguiente."""
+
+    def setUp(self):
+        self.user = User.objects.create_user('mau', password='x')
+        crear = lambda **kw: Presupuesto.objects.create(propietario=self.user, **kw)
+        self.renta = crear(categoria='Renta', monto_presupuestado=D('9777'), dia_pago=29)
+        self.luz = crear(categoria='Luz', monto_presupuestado=D('1200'), personas=2, compartido_con='Mamá')
+        for fecha, monto in [(date(2026, 7, 10), '900'), (date(2026, 9, 9), '1000'), (date(2026, 11, 9), '1100')]:
+            HistorialReciboServicio.objects.create(propietario=self.user, presupuesto=self.luz, fecha_emision=fecha,
+                                                   monto_total=D(monto), archivo_drive_id=f'luz-{fecha}')
+        self.agua = crear(categoria='Agua', monto_presupuestado=D('650'), fecha_proximo_recibo=date(2027, 1, 9))
+        self.tenencia = crear(categoria='Tenencia', monto_presupuestado=D('3000'), es_recurrente=False, mes=12, anio=2026,
+                              dia_pago=20)
+        self.client.login(username='mau', password='x')
+
+    def _fila(self, p, hoy=HOY):
+        return plan_quincenal([p], hoy)['filas'][0]
+
+    def _apartar(self, p, monto, fecha=HOY):
+        return ApartadoPresupuesto.objects.create(propietario=self.user, presupuesto=p, fecha=fecha, monto=D(monto))
+
+    def _post(self, url, datos=None):
+        with patch('finanzas.views.presupuesto.timezone.localdate', return_value=HOY):
+            return self.client.post(url, datos or {}, follow=True)
+
+    def test_el_objetivo_es_el_estimado_y_nada_mas_cambia(self):
+        luz = self._fila(self.luz)
+        self.assertEqual((luz['estimado'], luz['mi_parte'], luz['objetivo'], luz['proximo']), (1200.0, 600.0, 600.0, date(2027, 1, 9)))
+        self.assertEqual((luz['apartado'], luz['falta'], luz['pct'], luz['estado'], luz['estado_etiqueta']),
+                         (0.0, 600.0, 0, 'apartando', 'apartando'))
+        self.assertEqual(luz['sugerido'], round(600 * 15 / 61, 2))                # lo de mi quincena
+        renta = self._fila(self.renta)
+        self.assertEqual((renta['objetivo'], renta['proximo'], renta['sugerido']), (9777.0, date(2026, 11, 29), 4888.5))
+        self.assertEqual((self._fila(self.agua)['objetivo'], self._fila(self.tenencia)['objetivo']), (650.0, 3000.0))
+        gas = self._fila(Presupuesto.objects.create(propietario=self.user, categoria='Gas', monto_presupuestado=D('0')))
+        self.assertEqual((gas['estado'], gas['estado_etiqueta'], gas['objetivo'], gas['pct'], gas['sugerido']),
+                         ('sin_monto', 'sin monto', 0.0, 0, 0.0))
+
+    def test_la_media_dona_se_llena_con_lo_apartado_y_avisa_cuando_ya_hay_para_pagar(self):
+        self._apartar(self.luz, '300', date(2026, 11, 13))
+        luz = self._fila(self.luz)
+        self.assertEqual((luz['apartado'], luz['falta'], luz['pct'], luz['estado'], luz['color_anillo']),
+                         (300.0, 300.0, 50, 'apartando', 'text-indigo-500'))
+        self._apartar(self.luz, '240')
+        luz = self._fila(self.luz)
+        self.assertEqual((luz['apartado'], luz['pct'], luz['estado'], luz['estado_etiqueta'], luz['color_anillo'], luz['sugerido']),
+                         (540.0, 90, 'casi', 'casi completo', 'text-amber-500', 60.0))
+        self._apartar(self.luz, '100')
+        luz = self._fila(self.luz)
+        self.assertEqual((luz['apartado'], luz['falta'], luz['sobra'], luz['pct'], luz['estado'], luz['estado_etiqueta']),
+                         (640.0, 0.0, 40.0, 100, 'listo', 'listo para pagar'))
+        self.assertEqual((luz['color_anillo'], luz['sugerido']), ('text-emerald-500', 0.0))
+        self.assertEqual([float(a.monto) for a in luz['apartados']], [300.0, 240.0, 100.0])
+        # Si cambia el pronóstico (Predecir), la media dona se recalcula contra el nuevo estimado
+        self.luz.monto_presupuestado = D('1600')
+        self.luz.fecha_proximo_recibo = date(2027, 1, 20)
+        self.luz.save()
+        luz = self._fila(self.luz)
+        self.assertEqual((luz['objetivo'], luz['apartado'], luz['pct'], luz['estado']), (800.0, 640.0, 80, 'apartando'))
+
+    def test_la_media_dona_de_arriba_suma_todos(self):
+        self._apartar(self.luz, '650')          # sobran 50: arriba solo cuenta hasta el estimado
+        self._apartar(self.renta, '4888.5')
+        plan = plan_quincenal(Presupuesto.objects.filter(propietario=self.user).order_by('id'), HOY)
+        # estimados: renta 9,777 + luz 600 + agua 650 + tenencia 3,000; apartado: 600 + 4,888.50
+        self.assertEqual((plan['objetivo_total'], plan['apartado_total'], plan['falta_total']), (14027.0, 5488.5, 8538.5))
+        self.assertEqual((plan['pct_total'], plan['estado_total'], plan['estado_total_etiqueta'], plan['n_listos'], plan['n_objetivos']),
+                         (39, 'apartando', 'apartando', 1, 4))
+        plan = plan_quincenal([], HOY)
+        self.assertEqual((plan['filas'], plan['objetivo_total'], plan['pct_total'], plan['estado_total'], plan['n_objetivos']),
+                         ([], 0.0, 0, 'sin_monto', 0))
+
+    def test_ya_lo_pague_vacia_lo_apartado_y_deja_el_sobrante(self):
+        self._apartar(self.luz, '650')
+        r = self._post(reverse('pagar_presupuesto', args=[self.luz.id]))
+        self.assertRedirects(r, reverse('presupuesto'))
+        self.assertContains(r, 'Luz pagado: usaste $600.00 de lo apartado y quedan $50.00 para el siguiente.')
+        self.assertEqual([(float(a.monto), a.fecha_aplicado) for a in self.luz.apartados.filter(aplicado=True)], [(650.0, HOY)])
+        luz = self._fila(self.luz)
+        self.assertEqual((luz['objetivo'], luz['apartado'], luz['pct'], luz['estado']), (600.0, 50.0, 8, 'apartando'))
+        self.luz.refresh_from_db()
+        self.assertEqual(self.luz.monto_real, D('0'))                              # el "último real" lo pone el recibo
+        self._apartar(self.renta, '9000')
+        r = self._post(reverse('pagar_presupuesto', args=[self.renta.id]))
+        self.assertContains(r, 'Renta pagado: usaste $9,000.00 de lo apartado.')
+        self.assertEqual((self._fila(self.renta)['apartado'], self._fila(self.renta)['pct']), (0.0, 0))
+
+    def test_apartar_y_quitar_por_post(self):
+        url = reverse('apartar_presupuesto', args=[self.luz.id])
+        self.assertEqual(self.client.get(url).status_code, 405)
+        r = self._post(url, {'monto': '147,54'})
+        self.assertRedirects(r, reverse('presupuesto'))
+        a = self.luz.apartados.get()
+        self.assertEqual((a.monto, a.fecha, a.aplicado), (D('147.54'), HOY, False))
+        self.assertContains(r, 'Apartaste $147.54 para Luz: llevas $147.54 de $600.00; te faltan $452.46.')
+        r = self._post(url, {'monto': '0'})
+        self.assertContains(r, 'un monto mayor a cero')
+        r = self._post(url, {'monto': 'abc'})
+        self.assertContains(r, 'un monto mayor a cero')
+        self.assertEqual(self.luz.apartados.count(), 1)
+        r = self._post(url, {'monto': '$1,452.46'})
+        self.assertContains(r, 'ya tienes los $600.00 para pagarlo y te sobran $1,000.00.')
+        r = self._post(reverse('quitar_apartado', args=[a.id]))
+        self.assertFalse(ApartadoPresupuesto.objects.filter(id=a.id).exists())
+        self.assertContains(r, 'Se quitó el apartado de $147.54 de Luz.')
+        # Lo de otro usuario no existe para mí, ni lo ya usado se puede quitar
+        otro = User.objects.create_user('otro', password='x')
+        ajeno = Presupuesto.objects.create(propietario=otro, categoria='Gas', monto_presupuestado=D('100'))
+        self.assertEqual(self.client.post(reverse('apartar_presupuesto', args=[ajeno.id]), {'monto': '1'}).status_code, 404)
+        self.assertEqual(self.client.post(reverse('pagar_presupuesto', args=[ajeno.id])).status_code, 404)
+        usado = self._apartar(self.renta, '10')
+        usado.aplicado = True
+        usado.save()
+        self.assertEqual(self.client.post(reverse('quitar_apartado', args=[usado.id])).status_code, 404)
+
+    def test_la_tabla_sigue_igual_y_trae_la_columna_apartado(self):
+        self._apartar(self.luz, '540')
+        with patch('finanzas.views.presupuesto.timezone.localdate', return_value=HOY):
+            r = self.client.get(reverse('presupuesto'))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, '<table')                        # la tabla de siempre, con sus columnas y botones
+        for columna in ('Estimado', 'Último real', 'Próximo pago', 'Próximo mes (Diciembre)', 'Aparta / quincena', 'Apartado', 'Acciones'):
+            self.assertContains(r, columna)
+        self.assertContains(r, 'Monto fijo · día 29')
+        self.assertContains(r, 'Recibo variable · cada ~61 días')
+        self.assertContains(r, reverse('predecir_recibo_presupuesto', args=[self.luz.id]))
+        self.assertContains(r, reverse('procesar_recibos_anteriores_presupuesto', args=[self.luz.id]))
+        self.assertNotContains(r, reverse('predecir_recibo_presupuesto', args=[self.renta.id]))
+        # La media dona de la luz (90 %) y la de arriba
+        self.assertContains(r, 'stroke-dasharray="90 100"')
+        self.assertContains(r, '90%')
+        self.assertContains(r, 'casi completo')
+        self.assertContains(r, 'value="60.00"')                 # sugerido: lo que falta, no la quincena
+        self.assertContains(r, 'Ya lo pagué')
+        self.assertContains(r, reverse('apartar_presupuesto', args=[self.luz.id]))
+        self.assertContains(r, reverse('pagar_presupuesto', args=[self.luz.id]))
+        self.assertContains(r, reverse('quitar_apartado', args=[self.luz.apartados.get().id]))
+        self.assertContains(r, 'Tu presupuesto')
+        self.assertEqual((r.context['objetivo_total'], r.context['apartado_total'], r.context['pct_total']), (14027.0, 540.0, 4))
+
+    def test_formulario_pregunta_si_se_divide(self):
+        r = self.client.get(reverse('editar_presupuesto', args=[self.luz.id]))
+        self.assertContains(r, '¿Este gasto se divide entre varias personas?')
+        self.assertContains(r, 'btn-compartido')
+        self.assertContains(r, '<option value="2" selected>')
 
 
 class LoteDeRecibosTest(TestCase):

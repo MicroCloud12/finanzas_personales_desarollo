@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% load static planes_tags %}
+{% load static planes_tags dinero %}
 {% load humanize %}
 
 {% block content %}
@@ -29,8 +29,28 @@
     </div>
   </div>
 
-  {# --- Plan de la quincena --- #}
-  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
+  {# --- Plan de la quincena + media dona de lo apartado --- #}
+  <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-8">
+    <div class="bg-white rounded-[1.5rem] shadow-sm border border-gray-100 p-5 sm:p-6 sm:col-span-2 xl:col-span-1">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <p class="text-xs font-semibold text-gray-500 uppercase tracking-wider">Tu presupuesto</p>
+          <p class="text-2xl sm:text-3xl font-bold text-gray-900 mt-1">{{ objetivo_total|dinero:2 }}</p>
+        </div>
+        <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap {{ estado_total_clases }}">{{ estado_total_etiqueta }}</span>
+      </div>
+      <div class="relative mt-3 mx-auto w-44">
+        <svg viewBox="0 0 100 58" class="w-44" aria-hidden="true">
+          <path d="M 10 52 A 40 40 0 0 1 90 52" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" class="text-indigo-100"></path>
+          {% if pct_total %}<path d="M 10 52 A 40 40 0 0 1 90 52" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" pathLength="100" stroke-dasharray="{{ pct_total }} 100" class="{{ color_total }}"></path>{% endif %}
+        </svg>
+        <div class="absolute inset-x-0 bottom-0 text-center leading-tight">
+          <p class="text-[10px] text-gray-400">{{ pct_total }}% apartado</p>
+          <p class="text-lg font-bold text-gray-900">{{ apartado_total|dinero:2 }}</p>
+        </div>
+      </div>
+      <p class="text-xs text-gray-500 mt-3 text-center">Suma de la columna "Estimado" y lo que ya llevas apartado para esos pagos.{% if n_objetivos %}{% if estado_total == 'listo' %} Ya tienes para todos.{% else %} Te falta <strong class="text-gray-800">{{ falta_total|dinero:2 }}</strong>{% if n_listos %}; {{ n_listos }} de {{ n_objetivos }} ya está{{ n_listos|pluralize:"n" }} listo{{ n_listos|pluralize }}{% endif %}.{% endif %}{% endif %}</p>
+    </div>
     <div class="bg-white rounded-[1.5rem] shadow-sm border border-gray-100 p-5 sm:p-6">
       <p class="text-xs font-semibold text-gray-500 uppercase tracking-wider">Aparta cada quincena</p>
       <p class="text-2xl sm:text-3xl font-bold text-indigo-600 mt-1">${{ total_quincena|floatformat:2|intcomma }}</p>
@@ -41,7 +61,7 @@
       <p class="text-2xl sm:text-3xl font-bold {% if vence_antes %}text-amber-600{% else %}text-gray-400{% endif %} mt-1">${{ vence_antes|floatformat:2|intcomma }}</p>
       <p class="text-xs text-gray-500 mt-1">{% if n_vencen %}{{ n_vencen }} pago{{ n_vencen|pluralize }} (marcado{{ n_vencen|pluralize }} en ámbar abajo) que sale{{ n_vencen|pluralize }} del dinero que ya tienes.{% else %}Nada vence antes de la próxima nómina.{% endif %}</p>
     </div>
-    <div class="bg-white rounded-[1.5rem] shadow-sm border border-gray-100 p-5 sm:p-6 sm:col-span-2 lg:col-span-1">
+    <div class="bg-white rounded-[1.5rem] shadow-sm border border-gray-100 p-5 sm:p-6">
       <p class="text-xs font-semibold text-gray-500 uppercase tracking-wider">Previsto para {{ mes_siguiente }}</p>
       <p class="text-2xl sm:text-3xl font-bold text-purple-600 mt-1">${{ total_proximo_mes|floatformat:2|intcomma }}</p>
       <p class="text-xs text-gray-500 mt-1">Suma de la columna "Próximo mes": montos fijos más el pronóstico del próximo recibo de cada concepto variable.{% if n_sin_datos %} {{ n_sin_datos }} concepto{{ n_sin_datos|pluralize }} sin datos para predecir.{% endif %}</p>
@@ -54,7 +74,7 @@
     {# --- Card Header --- #}
     <div class="p-6 border-b border-gray-100 bg-gray-50/50">
       <h3 class="font-bold text-lg text-gray-800">Gastos fijos</h3>
-      <p class="text-xs text-gray-500 mt-1">Usa "Editar" para elegir si un gasto es de <strong>Monto fijo</strong> (renta, muchacha, suscripción) o de <strong>Recibo variable</strong> (luz, agua, gas, internet en Drive <span class="font-mono">Recibos/&lt;nombre del concepto&gt;</span>), y entre cuántas personas se reparte: en los compartidos verás tu parte y, debajo, el precio real.</p>
+      <p class="text-xs text-gray-500 mt-1">Usa "Editar" para elegir si un gasto es de <strong>Monto fijo</strong> (renta, muchacha, suscripción) o de <strong>Recibo variable</strong> (luz, agua, gas, internet en Drive <span class="font-mono">Recibos/&lt;nombre del concepto&gt;</span>), y entre cuántas personas se reparte: en los compartidos verás tu parte y, debajo, el precio real. En "Apartado" vas registrando lo que separas para cada pago y la media dona se llena contra el Estimado; al pagarlo, vacíala con "Ya lo pagué".</p>
     </div>
     <div class="px-6 pt-4">{% cuota_ia %}</div>
 
@@ -63,19 +83,20 @@
       <table class="min-w-full leading-normal">
         <thead>
           <tr class="border-b border-gray-100 bg-gray-50/50 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">
-            <th class="px-6 py-4">Concepto / Categoría</th>
-            <th class="px-6 py-4">Estimado</th>
-            <th class="px-6 py-4">Último real</th>
-            <th class="px-6 py-4">Próximo pago</th>
-            <th class="px-6 py-4">Próximo mes ({{ mes_siguiente|capfirst }})</th>
-            <th class="px-6 py-4">Aparta / quincena</th>
-            <th class="px-6 py-4 text-right">Acciones</th>
+            <th class="px-3 py-4">Concepto / Categoría</th>
+            <th class="px-3 py-4">Estimado</th>
+            <th class="px-3 py-4">Último real</th>
+            <th class="px-3 py-4">Próximo pago</th>
+            <th class="px-3 py-4">Próximo mes ({{ mes_siguiente|capfirst }})</th>
+            <th class="px-3 py-4">Aparta / quincena</th>
+            <th class="px-3 py-4">Apartado</th>
+            <th class="px-3 py-4 text-right">Acciones</th>
           </tr>
         </thead>
         <tbody>
           {% for f in filas %}{% with p=f.p %}
           <tr class="hover:bg-gray-50/80 transition-colors group" {% if f.vence_antes %}style="background:#fffbeb"{% endif %}>
-            <td class="px-6 py-4 text-sm">
+            <td class="px-3 py-4 text-sm">
               <div class="flex items-center">
                 <div class="h-10 w-10 rounded-full bg-indigo-100 text-indigo-600 flex items-center justify-center mr-3">
                   <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -88,7 +109,7 @@
                 </div>
               </div>
             </td>
-            <td class="px-6 py-4 text-sm text-gray-600 font-bold">
+            <td class="px-3 py-4 text-sm text-gray-600 font-bold">
               {% if p.es_compartido %}
               ${{ f.mi_parte|floatformat:2|intcomma }}
               <span class="block text-[10px] font-normal text-gray-500">tu parte · precio real ${{ f.estimado|floatformat:2|intcomma }}</span>
@@ -96,7 +117,7 @@
               ${{ f.estimado|floatformat:2|intcomma }}
               {% endif %}
             </td>
-            <td class="px-6 py-4 text-sm text-gray-900 font-bold">
+            <td class="px-3 py-4 text-sm text-gray-900 font-bold">
               {% if p.es_compartido %}
               ${{ p.monto_real_mi_parte|floatformat:2|intcomma }}
               <span class="block text-[10px] font-normal text-gray-500">tu parte · recibo ${{ p.monto_real|floatformat:2|intcomma }}</span>
@@ -104,26 +125,49 @@
               ${{ p.monto_real|floatformat:2|intcomma }}
               {% endif %}
             </td>
-            <td class="px-6 py-4 text-sm whitespace-nowrap {% if f.vence_antes %}text-amber-700 font-semibold{% else %}text-gray-700{% endif %}">
+            <td class="px-3 py-4 text-sm whitespace-nowrap {% if f.vence_antes %}text-amber-700 font-semibold{% else %}text-gray-700{% endif %}">
               {% if f.proximo %}{{ f.proximo|date:"d M Y" }}{% if f.facturado %}<span class="block text-[10px] font-normal text-gray-500">recibo en mano: monto exacto</span>{% endif %}{% elif p.usa_monto_fijo %}<span class="text-gray-500">Cada mes</span>{% else %}<span class="text-gray-400" title="Procesa recibos y predice, o márcalo como monto fijo">sin fecha</span>{% endif %}
             </td>
             {% with pm=f.proximo_mes %}
-            <td class="px-6 py-4 text-sm whitespace-nowrap">
+            <td class="px-3 py-4 text-sm">
               {% if pm.fuente == 'no_toca' %}
               <span class="text-gray-400 font-bold">—</span>
               <span class="block text-[10px] text-gray-500">{{ pm.nota }}</span>
               {% elif pm.fuente == 'sin_datos' %}
               <span class="text-gray-400 font-bold" title="Procesa sus recibos de Drive o registra un pago con ese nombre">sin datos</span>
               {% else %}
-              <span class="font-bold {% if pm.exacto %}text-gray-900{% else %}text-purple-600{% endif %}">${{ f.mi_parte_mes|floatformat:2|intcomma }}</span>
+              <span class="font-bold whitespace-nowrap {% if pm.exacto %}text-gray-900{% else %}text-purple-600{% endif %}">${{ f.mi_parte_mes|floatformat:2|intcomma }}</span>
               <span class="block text-[10px] text-gray-500">{% if pm.fecha %}{{ pm.fecha|date:"d M" }} · {% endif %}{{ pm.nota }}{% if p.es_compartido %} · tu parte de ${{ pm.monto|floatformat:2|intcomma }}{% endif %}</span>
               {% endif %}
             </td>
             {% endwith %}
-            <td class="px-6 py-4 text-sm font-bold text-indigo-600">
+            <td class="px-3 py-4 text-sm font-bold text-indigo-600">
               ${{ f.por_quincena|floatformat:2|intcomma }}
             </td>
-            <td class="px-6 py-4 text-sm text-right">
+            <td class="px-3 py-4 text-sm">
+              {% if f.objetivo > 0 or f.apartado %}
+              <details class="group">
+                <summary class="list-none cursor-pointer flex items-center gap-2" title="Clic para apartar dinero para este pago">
+                  <div class="relative w-14 shrink-0">
+                    <svg viewBox="0 0 100 58" class="w-14" aria-hidden="true">
+                      <path d="M 10 52 A 40 40 0 0 1 90 52" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" class="text-indigo-100"></path>
+                      {% if f.pct %}<path d="M 10 52 A 40 40 0 0 1 90 52" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" pathLength="100" stroke-dasharray="{{ f.pct }} 100" class="{{ f.color_anillo }}"></path>{% endif %}
+                    </svg>
+                    <span class="absolute inset-x-0 bottom-0 text-center text-[11px] font-bold text-gray-800 leading-none">{{ f.pct }}%</span>
+                  </div>
+                  <div class="min-w-0 leading-tight">
+                    <p class="font-bold text-gray-900 whitespace-nowrap">{{ f.apartado|dinero:2 }}</p>
+                    <p class="text-[10px] text-gray-500 whitespace-nowrap">de {{ f.objetivo|dinero:2 }}</p>
+                    <p class="mt-0.5 flex items-center gap-1.5 whitespace-nowrap"><span class="inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold {{ f.estado_clases }}">{{ f.estado_etiqueta }}</span><span class="text-[10px] font-semibold text-indigo-600 group-open:hidden">+ apartar</span></p>
+                  </div>
+                </summary>
+                {% include 'presupuesto_apartar.html' with sufijo='t' %}
+              </details>
+              {% else %}
+              <span class="text-gray-400 text-xs" title="Sin monto estimado: predice el recibo o captura el monto">—</span>
+              {% endif %}
+            </td>
+            <td class="px-3 py-4 text-sm text-right">
               <div class="flex items-center justify-end gap-2">
                 {% if not p.usa_monto_fijo %}
                 <button type="button" onclick="buscarRecibos(this)" data-url="{% url 'buscar_recibos_presupuesto' p.id %}" class="text-blue-600 hover:text-blue-900 p-1 hover:bg-blue-50 rounded relative group transition-colors" title="Buscar Recibos en Drive">
@@ -232,6 +276,27 @@
             <p class="font-bold text-indigo-600">${{ f.por_quincena|floatformat:2|intcomma }}</p>
           </div>
         </div>
+
+        {% if f.objetivo > 0 or f.apartado %}
+        <details class="group">
+          <summary class="list-none cursor-pointer flex items-center gap-3">
+            <div class="relative w-16 shrink-0">
+              <svg viewBox="0 0 100 58" class="w-16" aria-hidden="true">
+                <path d="M 10 52 A 40 40 0 0 1 90 52" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" class="text-indigo-100"></path>
+                {% if f.pct %}<path d="M 10 52 A 40 40 0 0 1 90 52" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" pathLength="100" stroke-dasharray="{{ f.pct }} 100" class="{{ f.color_anillo }}"></path>{% endif %}
+              </svg>
+              <span class="absolute inset-x-0 bottom-0 text-center text-[11px] font-bold text-gray-800 leading-none">{{ f.pct }}%</span>
+            </div>
+            <div class="min-w-0 text-xs">
+              <p class="text-[10px] text-gray-400 uppercase">Apartado</p>
+              <p class="font-bold text-gray-900">{{ f.apartado|dinero:2 }}<span class="text-[10px] font-normal text-gray-500"> de {{ f.objetivo|dinero:2 }}</span></p>
+              <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold {{ f.estado_clases }}">{{ f.estado_etiqueta }}</span>
+              <span class="ml-1 text-[10px] font-semibold text-indigo-600 group-open:hidden">+ apartar</span>
+            </div>
+          </summary>
+          {% include 'presupuesto_apartar.html' with sufijo='m' %}
+        </details>
+        {% endif %}
 
         <div class="flex items-center justify-end gap-2 pt-1">
           {% if not p.usa_monto_fijo %}

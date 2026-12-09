@@ -1116,6 +1116,29 @@ class Presupuesto(models.Model):
         return f"{self.categoria} - ${self.monto_presupuestado} ({self.mes}/{self.anio})"
 
 
+class ApartadoPresupuesto(models.Model):
+    """Dinero que el usuario apartó para un concepto del presupuesto, para ir juntando el monto estimado de su
+    siguiente pago. Con "Ya lo pagué" los apartados pendientes quedan aplicados y se empieza a juntar el siguiente."""
+
+    propietario = models.ForeignKey(User, on_delete=models.CASCADE, related_name='apartados_presupuesto')
+    presupuesto = models.ForeignKey(Presupuesto, on_delete=models.CASCADE, related_name='apartados')
+    fecha = models.DateField(default=date.today)
+    monto = EncryptedDecimalField(max_digits=12, decimal_places=2)
+    aplicado = models.BooleanField(default=False, help_text="Ya se usó para pagar el recibo")
+    fecha_aplicado = models.DateField(null=True, blank=True)
+    creado = models.DateTimeField(auto_now_add=True)
+
+    objects = _EncryptedManagerBase()
+
+    class Meta:
+        verbose_name = "Apartado de presupuesto"
+        verbose_name_plural = "Apartados de presupuesto"
+        ordering = ['fecha', 'id']
+
+    def __str__(self):
+        return f"${self.monto} para {self.presupuesto.categoria} ({self.fecha})"
+
+
 class HistorialReciboServicio(models.Model):
     BLIND_INDEX_FIELDS = {'archivo_drive_id': ('archivo_drive_hash', 'global')}
 

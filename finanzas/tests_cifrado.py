@@ -23,6 +23,7 @@ from .migrations import _cifrado_datos
 from .models import (
     AliasComercio,
     AmortizacionPendiente,
+    ApartadoPresupuesto,
     Cuenta,
     Deuda,
     Factura,
@@ -112,6 +113,9 @@ class CifradoEnSqlCrudoTest(TestCase):
         alias = AliasComercio.objects.create(
             propietario=self.ana, texto_banco="DLO*UBER", descripcion="Uber", categoria="Transporte",
         )
+        apartado = ApartadoPresupuesto.objects.create(
+            propietario=self.ana, presupuesto=pres, fecha=date(2026, 11, 13), monto=D("312.50"),
+        )
 
         verificaciones = [
             ("finanzas_cuenta", cuenta.id, ["nombre", "terminacion", "saldo_inicial"], ["Banamex", "4821", "25430"]),
@@ -128,6 +132,7 @@ class CifradoEnSqlCrudoTest(TestCase):
             ("finanzas_presupuesto", pres.id, ["categoria", "monto_presupuestado", "monto_real", "compartido_con"], ["Electricidad", "1250", "1190", "Lupita"]),
             ("finanzas_historialreciboservicio", recibo.id, ["monto_total", "datos_json", "archivo_drive_id"], ["1190", "310 kWh", "cfe_nov_2026"]),
             ("finanzas_aliascomercio", alias.id, ["texto_banco", "descripcion", "categoria"], ["UBER", "Transporte"]),
+            ("finanzas_apartadopresupuesto", apartado.id, ["monto"], ["312"]),
         ]
 
         prefijo_ana = f"{ENC_PREFIX}{self.ana.id}:"
@@ -147,6 +152,8 @@ class CifradoEnSqlCrudoTest(TestCase):
         self.assertEqual((mov.descripcion, mov.monto, mov.datos_extra), ("FARMACIA SAN PABLO", D("430.250"), {"folio": "FSP-9981"}))
         cuota.refresh_from_db()
         self.assertEqual(cuota.pago_total, D("8849.00"))
+        apartado.refresh_from_db()
+        self.assertEqual(apartado.monto, D("312.50"))
 
     def test_aislamiento_entre_usuarios_e_integridad_hmac(self):
         c_ana = Cuenta.objects.create(propietario=self.ana, nombre="Santander", tipo="DEBITO", saldo_inicial=D("5000"))
@@ -246,7 +253,7 @@ class AdminPrivacidadTest(TestCase):
             Cuenta, SaldoEstadoCuenta, registro_transacciones, TransaccionPendiente,
             inversiones, PendingInvestment, Deuda, PagoAmortizacion, AmortizacionPendiente,
             Factura, PortfolioHistory, Presupuesto, HistorialReciboServicio, AliasComercio,
-            LlaveUsuario,
+            LlaveUsuario, ApartadoPresupuesto,
         }
         self.assertTrue(registrados.isdisjoint(privados), f"Modelos privados expuestos en Admin: {registrados & privados}")
         self.assertTrue({Suscripcion, UsoIA, TiendaFacturacion}.issubset(registrados))

@@ -93,9 +93,29 @@
           </div>
         </div>
 
-        {# --- Gasto compartido: precio real vs. mi parte --- #}
+        {# --- Gasto compartido: ¿se divide entre varias personas? --- #}
         <div class="bg-emerald-50/50 border border-emerald-100 rounded-xl p-4">
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <span class="block text-sm font-medium text-gray-800 mb-2">¿Este gasto se divide entre varias personas?</span>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" role="group" aria-label="Gasto compartido">
+            <button type="button" id="btn-solo-yo" onclick="seleccionarCompartido(false)"
+                    class="text-left p-4 rounded-xl border-2 transition-all focus:outline-none">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-sm text-gray-900">No, lo pago yo</span>
+                <span id="check-solo-yo" class="h-5 w-5 rounded-full flex items-center justify-center text-xs font-bold">✓</span>
+              </div>
+              <p class="mt-1 text-xs text-gray-500">Todo el monto cuenta en tu presupuesto.</p>
+            </button>
+            <button type="button" id="btn-compartido" onclick="seleccionarCompartido(true)"
+                    class="text-left p-4 rounded-xl border-2 transition-all focus:outline-none">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-sm text-gray-900">Sí, lo compartimos</span>
+                <span id="check-compartido" class="h-5 w-5 rounded-full flex items-center justify-center text-xs font-bold">✓</span>
+              </div>
+              <p class="mt-1 text-xs text-gray-500">Se guarda el precio real y en tu presupuesto cuenta solo tu parte (ej. la luz a medias con mamá).</p>
+            </button>
+          </div>
+
+          <div id="bloque-compartido" class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
             <div>
               <label for="{{ form.personas.id_for_label }}" class="block text-sm font-medium text-gray-800 mb-1">
                 {{ form.personas.label }}
@@ -116,11 +136,11 @@
               {% endif %}
               {% for error in form.compartido_con.errors %}<p class="mt-1 text-xs text-red-600">{{ error }}</p>{% endfor %}
             </div>
+            <p id="resumen-parte" class="sm:col-span-2 text-sm text-gray-700 hidden">
+              Precio real <strong id="parte-real">$0.00</strong> entre <span id="parte-n">2</span> =
+              tu parte <strong id="parte-mia" class="text-indigo-700">$0.00</strong>, que es lo que cuenta en tu presupuesto.
+            </p>
           </div>
-          <p id="resumen-parte" class="mt-3 text-sm text-gray-700 hidden">
-            Precio real <strong id="parte-real">$0.00</strong> entre <span id="parte-n">2</span> =
-            tu parte <strong id="parte-mia" class="text-indigo-700">$0.00</strong>, que es lo que cuenta en tu presupuesto.
-          </p>
         </div>
 
         {# --- Día de pago (solo cuando es Monto fijo) --- #}

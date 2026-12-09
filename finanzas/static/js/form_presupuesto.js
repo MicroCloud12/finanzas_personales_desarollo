@@ -43,24 +43,41 @@
   actualizarRecurrente();
   chkRecurrente.addEventListener('change', actualizarRecurrente);
 
-  // Gasto compartido: muestra en vivo el precio real y la parte propia (precio real / personas)
+  // Gasto compartido: primero la pregunta sí/no; si se comparte, entre cuántos y con quién, con el resumen
+  // en vivo (precio real / personas = tu parte). "No" deja personas en 1, que es lo que el servidor guarda.
   const selPersonas = campo('idPersonas');
   const inputMonto = campo('idMonto');
-  const bloqueCon = document.getElementById('bloque-compartido-con');
+  const bloqueCompartido = document.getElementById('bloque-compartido');
+  const btnSolo = document.getElementById('btn-solo-yo');
+  const btnComp = document.getElementById('btn-compartido');
+  const checkSolo = document.getElementById('check-solo-yo');
+  const checkComp = document.getElementById('check-compartido');
   const resumenParte = document.getElementById('resumen-parte');
+  const opcionSoloYo = selPersonas.querySelector('option[value="1"]');
   const pesos = n => '$' + n.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const personas = () => parseInt(selPersonas.value, 10) || 1;
 
   function actualizarParte() {
-    const n = parseInt(selPersonas.value, 10) || 1;
+    const n = personas();
     const real = parseFloat(inputMonto.value) || 0;
-    bloqueCon.classList.toggle('hidden', n <= 1);
     resumenParte.classList.toggle('hidden', n <= 1);
     document.getElementById('parte-real').textContent = pesos(real);
     document.getElementById('parte-n').textContent = n;
     document.getElementById('parte-mia').textContent = pesos(Math.round(real / n * 100) / 100);
   }
 
-  actualizarParte();
+  // Lo usan los botones "No, lo pago yo" / "Sí, lo compartimos" con onclick="seleccionarCompartido(true|false)"
+  window.seleccionarCompartido = function (si) {
+    pintarBoton(btnComp, checkComp, si);
+    pintarBoton(btnSolo, checkSolo, !si);
+    bloqueCompartido.classList.toggle('hidden', !si);
+    if (opcionSoloYo) opcionSoloYo.hidden = si;     // dentro de "sí" no tiene sentido "Solo yo"
+    if (!si) selPersonas.value = '1';
+    else if (personas() <= 1) selPersonas.value = '2';
+    actualizarParte();
+  };
+
+  seleccionarCompartido(personas() > 1);
   selPersonas.addEventListener('change', actualizarParte);
   inputMonto.addEventListener('input', actualizarParte);
 })();

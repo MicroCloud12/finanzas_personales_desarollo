@@ -4,6 +4,7 @@ import logging
 import re
 import unicodedata
 from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.utils import timezone
 from django.contrib import messages
@@ -16,7 +17,8 @@ from django.views.decorators.http import require_POST
 from ..forms import PresupuestoForm
 from ..services import GoogleDriveService, get_gemini_service
 from ..tasks import process_drive_utility_bills, carpeta_recibos
-from ..models import Presupuesto, HistorialReciboServicio, registro_transacciones, proximo_dia_del_mes
+from ..models import (ApartadoPresupuesto, Presupuesto, HistorialReciboServicio, registro_transacciones,
+                      proximo_dia_del_mes)
 from ..services.prediccion import (Recibo, Prediccion, cadencia_dias, proxima_fecha, estimar_monto,  # noqa: F401
                                    estimar_estacional_servicio, proximo_pago, prediccion_variable, mes_siguiente,
                                    nombre_mes, dia_del_mes, DIAS_PARA_PAGAR)
@@ -167,14 +169,61 @@ def estimacion(presupuesto, hoy):
     return (fecha if fecha and fecha >= hoy else None), monto, cadencia_dias([], categoria), False
 
 
+# Apartados: lo que el usuario va juntando para el siguiente pago de cada concepto, contra su Estimado (el
+# pronóstico IA o el monto fijo: su presupuesto). Semáforo de la media dona: etiqueta y clases de Tailwind.
+ESTADOS_FONDO = {
+    'apartando': ('apartando', 'bg-indigo-50 text-indigo-700'),
+    'casi': ('casi completo', 'bg-amber-50 text-amber-700'),
+    'listo': ('listo para pagar', 'bg-emerald-50 text-emerald-700'),
+    'sin_monto': ('sin monto', 'bg-gray-100 text-gray-500'),
+}
+COLOR_ANILLO = {'casi': 'text-amber-500', 'listo': 'text-emerald-500'}
+
+
+def apartados_pendientes(usuario):
+    """Apartados sin aplicar del usuario, por id de concepto (el monto va cifrado: se suma en Python)."""
+    por_concepto = {}
+    for a in ApartadoPresupuesto.objects.filter(propietario=usuario, aplicado=False).order_by('fecha', 'id'):
+        por_concepto.setdefault(a.presupuesto_id, []).append(a)
+    return por_concepto
+
+
+def fondo_del_concepto(objetivo, pendientes, por_quincena):
+    """Cómo va lo apartado para el siguiente pago contra el objetivo (el Estimado, mi parte): lo apartado, lo que
+    falta o sobra, el % de la media dona y el semáforo. `sugerido` es lo de la quincena o lo que falte."""
+    apartado = round(sum(float(a.monto) for a in pendientes), 2)
+    falta = round(max(objetivo - apartado, 0.0), 2)
+    if objetivo <= 0:
+        estado = 'sin_monto'
+    elif falta < 0.01:
+        estado = 'listo'
+    elif apartado / objetivo >= 0.85:
+        estado = 'casi'
+    else:
+        estado = 'apartando'
+    if estado == 'listo':
+        pct = 100
+    else:
+        pct = int(round(min(apartado / objetivo * 100, 100))) if objetivo > 0 else 0
+    etiqueta, clases = ESTADOS_FONDO[estado]
+    return {'objetivo': objetivo, 'apartado': apartado, 'falta': falta,
+            'sobra': round(max(apartado - objetivo, 0.0), 2) if objetivo > 0 else 0.0,
+            'pct': pct, 'estado': estado, 'estado_etiqueta': etiqueta, 'estado_clases': clases,
+            'color_anillo': COLOR_ANILLO.get(estado, 'text-indigo-500'), 'apartados': pendientes,
+            'sugerido': (min(por_quincena, falta) if por_quincena > 0 else falta) if falta > 0 else 0.0}
+
+
 def plan_quincenal(presupuestos, hoy):
-    """Cuánto apartar cada quincena para llegar a cada pago, y qué vence antes de la próxima nómina.
+    """Cuánto apartar cada quincena para llegar a cada pago, qué vence antes de la próxima nómina y cómo va
+    lo ya apartado de cada concepto contra su Estimado.
 
     `estimado` y `proximo_mes.monto` son el precio real del servicio; en un gasto compartido lo que se
-    aparta, lo que vence y los totales usan solo la parte propia (`mi_parte`, `mi_parte_mes`).
+    aparta, lo que vence, el objetivo y los totales usan solo la parte propia (`mi_parte`, `mi_parte_mes`).
     """
+    presupuestos = list(presupuestos)
     nomina = proxima_quincena(hoy)
     anio, mes = mes_siguiente(hoy)
+    pendientes = apartados_pendientes(presupuestos[0].propietario) if presupuestos else {}
     filas, total, antes, total_mes = [], 0.0, 0.0, 0.0
     for p in presupuestos:
         fecha, monto, paso, facturado = estimacion(p, hoy)
@@ -190,15 +239,34 @@ def plan_quincenal(presupuestos, hoy):
         vence_antes = bool(fecha and fecha < nomina)
         filas.append({'p': p, 'proximo': fecha, 'estimado': monto, 'mi_parte': mi_parte, 'cada_dias': paso,
                       'facturado': facturado, 'por_quincena': por_quincena, 'vence_antes': vence_antes,
-                      'proximo_mes': proximo_mes, 'mi_parte_mes': mi_parte_mes})
+                      'proximo_mes': proximo_mes, 'mi_parte_mes': mi_parte_mes,
+                      **fondo_del_concepto(mi_parte, pendientes.get(p.id, []), por_quincena)})
         total += por_quincena
         if vence_antes:
             antes += mi_parte
+    con_objetivo = [f for f in filas if f['objetivo'] > 0]
+    objetivo_total = round(sum(f['objetivo'] for f in con_objetivo), 2)
+    apartado_total = round(sum(min(f['apartado'], f['objetivo']) for f in con_objetivo), 2)
+    falta_total = round(sum(f['falta'] for f in con_objetivo), 2)
+    if not con_objetivo:
+        estado_total = 'sin_monto'
+    elif falta_total < 0.01:
+        estado_total = 'listo'
+    elif apartado_total / objetivo_total >= 0.85:
+        estado_total = 'casi'
+    else:
+        estado_total = 'apartando'
+    etiqueta_total, clases_total = ESTADOS_FONDO[estado_total]
     return {'filas': filas, 'total_quincena': round(total, 2), 'proxima_nomina': nomina,
             'vence_antes': round(antes, 2), 'n_vencen': sum(1 for f in filas if f['vence_antes']),
             'mes_siguiente': nombre_mes(mes), 'total_proximo_mes': round(total_mes, 2),
             'n_sin_datos': sum(1 for f in filas if f['proximo_mes'].fuente == 'sin_datos'),
-            'n_compartidos': sum(1 for f in filas if f['p'].es_compartido)}
+            'n_compartidos': sum(1 for f in filas if f['p'].es_compartido),
+            'objetivo_total': objetivo_total, 'apartado_total': apartado_total, 'falta_total': falta_total,
+            'pct_total': 100 if estado_total == 'listo' else (int(round(apartado_total / objetivo_total * 100)) if objetivo_total > 0 else 0),
+            'estado_total': estado_total, 'estado_total_etiqueta': etiqueta_total, 'estado_total_clases': clases_total,
+            'color_total': COLOR_ANILLO.get(estado_total, 'text-indigo-500'),
+            'n_listos': sum(1 for f in con_objetivo if f['estado'] == 'listo'), 'n_objetivos': len(con_objetivo)}
 
 
 @login_required
@@ -206,6 +274,7 @@ def presupuesto_view(request):
     presupuestos = Presupuesto.objects.filter(propietario=request.user).order_by('-monto_presupuestado')
     plan = plan_quincenal(presupuestos, timezone.localdate())
     return render(request, 'presupuesto.html', {'presupuestos': presupuestos, 'hoy': timezone.localdate(), **plan})
+
 
 @login_required
 def crear_presupuesto(request):
@@ -238,6 +307,70 @@ def eliminar_presupuesto(request, presupuesto_id):
     presupuesto.delete()
     messages.success(request, f"El concepto '{presupuesto.categoria}' se eliminó.")
     return redirect('presupuesto')
+
+def _monto_capturado(texto):
+    """Decimal a centavos de lo que escribió el usuario ('1,234.50' o '1234,50'); None si no es un monto > 0."""
+    texto = (texto or '').strip().replace('$', '').replace(' ', '')
+    if texto.count(',') == 1 and '.' not in texto:
+        texto = texto.replace(',', '.')
+    texto = texto.replace(',', '')
+    try:
+        monto = Decimal(texto).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    except (InvalidOperation, ValueError):
+        return None
+    return monto if monto > 0 else None
+
+
+@require_POST
+@login_required
+def apartar_presupuesto(request, presupuesto_id):
+    """Botón "Apartar": suma dinero al fondo del concepto y dice cuánto falta para su siguiente pago."""
+    presupuesto = get_object_or_404(Presupuesto, id=presupuesto_id, propietario=request.user)
+    monto = _monto_capturado(request.POST.get('monto'))
+    if monto is None:
+        messages.warning(request, 'Escribe cuánto apartas (un monto mayor a cero).')
+        return redirect('presupuesto')
+    hoy = timezone.localdate()
+    ApartadoPresupuesto.objects.create(propietario=request.user, presupuesto=presupuesto, fecha=hoy, monto=monto)
+    f = plan_quincenal([presupuesto], hoy)['filas'][0]
+    if f['estado'] == 'listo':
+        detalle = f"ya tienes los ${f['objetivo']:,.2f} para pagarlo" + (f" y te sobran ${f['sobra']:,.2f}." if f['sobra'] else '.')
+    elif f['objetivo'] > 0:
+        detalle = f"llevas ${f['apartado']:,.2f} de ${f['objetivo']:,.2f}; te faltan ${f['falta']:,.2f}."
+    else:
+        detalle = f"llevas ${f['apartado']:,.2f} apartados."
+    messages.success(request, f"Apartaste ${monto:,.2f} para {presupuesto.categoria}: {detalle}")
+    return redirect('presupuesto')
+
+
+@require_POST
+@login_required
+def quitar_apartado(request, apartado_id):
+    """Quita un apartado que aún no se ha usado (para corregir un monto capturado por error)."""
+    apartado = get_object_or_404(ApartadoPresupuesto, id=apartado_id, propietario=request.user, aplicado=False)
+    apartado.delete()
+    messages.success(request, f"Se quitó el apartado de ${apartado.monto:,.2f} de {apartado.presupuesto.categoria}.")
+    return redirect('presupuesto')
+
+
+@require_POST
+@login_required
+def pagar_presupuesto(request, presupuesto_id):
+    """"Ya lo pagué": lo apartado del concepto queda como usado para empezar a juntar el siguiente pago; si
+    había más que el Estimado, el sobrante se queda apartado."""
+    presupuesto = get_object_or_404(Presupuesto, id=presupuesto_id, propietario=request.user)
+    hoy = timezone.localdate()
+    objetivo = Decimal(str(plan_quincenal([presupuesto], hoy)['filas'][0]['objetivo']))
+    total = sum((a.monto for a in presupuesto.apartados.filter(aplicado=False)), Decimal('0'))
+    sobra = total - objetivo if objetivo > 0 else Decimal('0')
+    presupuesto.apartados.filter(aplicado=False).update(aplicado=True, fecha_aplicado=hoy)
+    if sobra > 0:
+        ApartadoPresupuesto.objects.create(propietario=request.user, presupuesto=presupuesto, fecha=hoy, monto=sobra)
+    usado = min(total, objetivo) if objetivo > 0 else total
+    messages.success(request, f"{presupuesto.categoria} pagado: usaste ${usado:,.2f} de lo apartado"
+                              + (f" y quedan ${sobra:,.2f} para el siguiente." if sobra > 0 else '.'))
+    return redirect('presupuesto')
+
 
 def _es_ajax(request):
     return request.headers.get('x-requested-with') == 'XMLHttpRequest'

@@ -238,7 +238,7 @@ class PresupuestoForm(forms.ModelForm):
                 (4, '4 personas'), (5, '5 personas'), (6, '6 personas')]
     personas = forms.TypedChoiceField(
         choices=PERSONAS, coerce=int, required=False, empty_value=1, initial=1,
-        label='¿Entre cuántos se paga?',
+        label='¿Entre cuántas personas?',
         help_text="Tu parte es el precio real entre las personas; esa es la que cuenta en tu presupuesto y en los totales.",
     )
 
