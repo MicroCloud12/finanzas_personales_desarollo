@@ -3,8 +3,9 @@ __pycache__/
 *.pyc
 *.pyo
 
-# Ignorar respaldos de Redis
+# Ignorar respaldos de Redis y el Redis portable que baja correr_servicios.bat
 dump.rdb
+redis/
 
 # Ignorar archivos de entorno (ya debería estar, pero por si acaso)
 .env
