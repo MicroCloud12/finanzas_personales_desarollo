@@ -1,6 +1,6 @@
 {% load dinero %}
-{# Panel de apartar de un concepto (se usa en la tabla y en las tarjetas del móvil): monto, apartados pendientes y "Ya lo pagué". #}
-<div class="mt-2 w-60 max-w-full rounded-xl border border-indigo-100 bg-indigo-50/60 p-3 text-xs">
+{# Panel de apartar de un concepto (se abre al dar clic en el anillo de su tarjeta): monto, apartados pendientes y "Ya lo pagué". #}
+<div class="mt-3 w-full rounded-xl border border-indigo-100 bg-indigo-50/60 p-3 text-xs">
   <form method="post" action="{% url 'apartar_presupuesto' p.id %}" class="flex items-center gap-2">
     {% csrf_token %}
     <label class="sr-only" for="apartar-{{ p.id }}-{{ sufijo }}">Monto a apartar para {{ p.categoria }}</label>

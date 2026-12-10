@@ -526,20 +526,24 @@ class ApartadosTest(TestCase):
         usado.save()
         self.assertEqual(self.client.post(reverse('quitar_apartado', args=[usado.id])).status_code, 404)
 
-    def test_la_tabla_sigue_igual_y_trae_la_columna_apartado(self):
+    def test_las_tarjetas_traen_todo_y_el_anillo_de_apartado(self):
         self._apartar(self.luz, '540')
         with patch('finanzas.views.presupuesto.timezone.localdate', return_value=HOY):
             r = self.client.get(reverse('presupuesto'))
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, '<table')                        # la tabla de siempre, con sus columnas y botones
-        for columna in ('Estimado', 'Último real', 'Próximo pago', 'Próximo mes (Diciembre)', 'Aparta / quincena', 'Apartado', 'Acciones'):
-            self.assertContains(r, columna)
+        self.assertNotContains(r, '<table')                     # una tarjeta por concepto, ya sin columna "Estimado"
+        self.assertNotContains(r, '>Estimado<')
+        for texto in ('Último real', 'Próximo pago', 'Próximo mes (Diciembre)', 'Aparta / quincena', 'Falta', '% apartado'):
+            self.assertContains(r, texto)
+        self.assertContains(r, 'precio real $1,200.00')         # en los compartidos, el precio real sigue bajo tu parte
+        self.assertContains(r, reverse('editar_presupuesto', args=[self.luz.id]))
+        self.assertContains(r, reverse('eliminar_presupuesto', args=[self.luz.id]))
         self.assertContains(r, 'Monto fijo · día 29')
         self.assertContains(r, 'Recibo variable · cada ~61 días')
         self.assertContains(r, reverse('predecir_recibo_presupuesto', args=[self.luz.id]))
         self.assertContains(r, reverse('procesar_recibos_anteriores_presupuesto', args=[self.luz.id]))
         self.assertNotContains(r, reverse('predecir_recibo_presupuesto', args=[self.renta.id]))
-        # La media dona de la luz (90 %) y la de arriba
+        # El anillo de la luz (90 %) y la media dona de arriba
         self.assertContains(r, 'stroke-dasharray="90 100"')
         self.assertContains(r, '90%')
         self.assertContains(r, 'casi completo')
