@@ -6,6 +6,7 @@ import unicodedata
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
+from django.db import transaction
 from django.utils import timezone
 from django.contrib import messages
 from django.http import JsonResponse
@@ -26,6 +27,10 @@ from ..services.prediccion import (Recibo, Prediccion, cadencia_dias, proxima_fe
 logger = logging.getLogger(__name__)
 DIAS_QUINCENA = (13, 28)   # días en que cae la nómina; el plan de apartado va de una nómina a la siguiente
 DIAS_POR_QUINCENA = 15
+DIAS_MARGEN_NOMINA = 7     # una nómina que llegó hasta 7 días antes de su día (el 8 cuando toca el 13) es esa quincena
+DIAS_BUSCAR_NOMINA = 45    # una nómina más vieja que esto ya no dice nada de la quincena actual
+DIAS_LIBRO = 120           # ventana del libro (4 meses) para ligar transferencias y pagos con los conceptos
+CENTAVO = Decimal('0.01')
 
 
 def _vence(recibo):
@@ -135,9 +140,26 @@ def prediccion_mes(presupuesto, hoy, anio, mes):
     return Prediccion(0.0, None, False, 'sin_datos', 'sin datos: procesa recibos')
 
 
-def proxima_quincena(hoy, dias=DIAS_QUINCENA):
-    """Primer día de nómina estrictamente posterior a hoy."""
-    return min(f for f in (proximo_dia_del_mes(d, hoy=hoy + timedelta(days=1)) for d in dias) if f)
+_NOMINA = re.compile(r'\bnomina\b')
+
+
+def ultima_nomina(usuario, hoy):
+    """Fecha del último ingreso del libro que diga NÓMINA (descripción o categoría) en los últimos 45 días."""
+    ingresos = (registro_transacciones.objects
+                .filter(propietario=usuario, tipo='INGRESO', fecha__gte=hoy - timedelta(days=DIAS_BUSCAR_NOMINA),
+                        fecha__lte=hoy)
+                .order_by('-fecha', '-id'))
+    for m in ingresos:
+        if _NOMINA.search(_plano(m.descripcion)) or _NOMINA.search(_plano(m.categoria)):
+            return m.fecha
+    return None
+
+
+def proxima_quincena(hoy, dias=DIAS_QUINCENA, ultima=None):
+    """Primer día de nómina estrictamente posterior a hoy. Si la última nómina ya llegó (aunque haya caído unos
+    días antes de su día, como el 8 cuando toca el 13), la siguiente se cuenta a partir de ella."""
+    desde = max(hoy, ultima + timedelta(days=DIAS_MARGEN_NOMINA)) if ultima else hoy
+    return min(f for f in (proximo_dia_del_mes(d, hoy=desde + timedelta(days=1)) for d in dias) if f)
 
 
 def estimacion(presupuesto, hoy):
@@ -183,9 +205,91 @@ COLOR_ANILLO = {'casi': 'text-amber-500', 'listo': 'text-emerald-500'}
 def apartados_pendientes(usuario):
     """Apartados sin aplicar del usuario, por id de concepto (el monto va cifrado: se suma en Python)."""
     por_concepto = {}
-    for a in ApartadoPresupuesto.objects.filter(propietario=usuario, aplicado=False).order_by('fecha', 'id'):
+    for a in (ApartadoPresupuesto.objects.filter(propietario=usuario, aplicado=False)
+              .select_related('movimiento').order_by('fecha', 'id')):
         por_concepto.setdefault(a.presupuesto_id, []).append(a)
     return por_concepto
+
+
+# Liga con el libro de movimientos: una transferencia que diga el nombre del concepto ("APARTADO RENTA") cuenta
+# sola como apartado, y un gasto con ese nombre vacía lo apartado como "Ya lo pagué" y queda de último real.
+def _patron(nombre):
+    nombre = _plano(nombre).strip()
+    return re.compile(r'\b' + re.escape(nombre) + r'\b') if nombre else None
+
+
+def _menciona(patron, movimiento):
+    return bool(patron.search(_plano(movimiento.descripcion)) or patron.search(_plano(movimiento.categoria)))
+
+
+def _aplicar_pago(presupuesto, gasto):
+    """Un gasto del libro con el nombre del concepto: lo apartado hasta esa fecha queda usado (como "Ya lo pagué"),
+    el sobrante se queda apartado y lo pagado es el último real. En un gasto compartido, si lo pagado es al menos
+    1.5 veces mi parte se toma como el precio completo; si no, como mi parte. Si el concepto tiene recibos
+    procesados, el último real lo siguen diciendo los recibos."""
+    pendientes = list(presupuesto.apartados.filter(aplicado=False, fecha__lte=gasto.fecha).order_by('fecha', 'id'))
+    pagado = gasto.monto.quantize(CENTAVO, rounding=ROUND_HALF_UP)
+    n = presupuesto.personas or 1
+    referencia = presupuesto.mi_parte(presupuesto.monto_presupuestado or Decimal('0'))
+    if referencia <= 0:
+        referencia = sum((a.monto for a in pendientes), Decimal('0'))
+    if n > 1 and referencia > 0 and pagado >= referencia * Decimal('1.5'):
+        precio_real, mi_parte = pagado, (pagado / n).quantize(CENTAVO, rounding=ROUND_HALF_UP)
+    else:
+        precio_real, mi_parte = pagado * n, pagado
+    total = sum((a.monto for a in pendientes), Decimal('0'))
+    for a in pendientes:
+        a.aplicado, a.fecha_aplicado = True, gasto.fecha
+        a.save(update_fields=['aplicado', 'fecha_aplicado'])
+    sobra = total - mi_parte
+    if sobra > 0:
+        ApartadoPresupuesto.objects.create(propietario=presupuesto.propietario, presupuesto=presupuesto,
+                                           fecha=gasto.fecha, monto=sobra)
+    presupuesto.ultimo_pago = gasto
+    campos = ['ultimo_pago']
+    if not presupuesto.historial_recibos.exists():
+        presupuesto.monto_real = precio_real
+        campos.append('monto_real')
+    presupuesto.save(update_fields=campos)
+
+
+def ligar_movimientos(presupuestos, hoy):
+    """Recorre el libro de los últimos 4 meses en orden y liga cada movimiento con su concepto una sola vez:
+    las transferencias quedan como apartados (ligados por `movimiento`) y los gastos se aplican como pagos
+    (`ultimo_pago`). Una transferencia de antes del último pago ya aplicado se crea como usada."""
+    presupuestos = list(presupuestos)
+    if not presupuestos:
+        return
+    usuario = presupuestos[0].propietario
+    movimientos = list(registro_transacciones.objects
+                       .filter(propietario=usuario, tipo__in=('TRANSFERENCIA', 'GASTO'),
+                               fecha__gte=hoy - timedelta(days=DIAS_LIBRO), fecha__lte=hoy)
+                       .order_by('fecha', 'id'))
+    if not movimientos:
+        return
+    ligados = set(ApartadoPresupuesto.objects.filter(propietario=usuario, movimiento__isnull=False)
+                  .values_list('movimiento_id', flat=True))
+    with transaction.atomic():
+        for p in presupuestos:
+            patron = _patron(p.categoria)
+            if patron is None:
+                continue
+            corte = (p.ultimo_pago.fecha, p.ultimo_pago.id) if p.ultimo_pago_id else None
+            for m in movimientos:
+                if not _menciona(patron, m):
+                    continue
+                if m.tipo == 'TRANSFERENCIA':
+                    if m.id in ligados:
+                        continue
+                    usado = corte is not None and m.fecha <= corte[0]
+                    ApartadoPresupuesto.objects.create(
+                        propietario=usuario, presupuesto=p, movimiento=m, fecha=m.fecha,
+                        monto=m.monto.quantize(CENTAVO, rounding=ROUND_HALF_UP),
+                        aplicado=usado, fecha_aplicado=corte[0] if usado else None)
+                    ligados.add(m.id)
+                elif corte is None or (m.fecha, m.id) > corte:
+                    _aplicar_pago(p, m)
+                    corte = (m.fecha, m.id)
 
 
 def fondo_del_concepto(objetivo, pendientes, por_quincena):
@@ -221,7 +325,8 @@ def plan_quincenal(presupuestos, hoy):
     aparta, lo que vence, el objetivo y los totales usan solo la parte propia (`mi_parte`, `mi_parte_mes`).
     """
     presupuestos = list(presupuestos)
-    nomina = proxima_quincena(hoy)
+    ultima = ultima_nomina(presupuestos[0].propietario, hoy) if presupuestos else None
+    nomina = proxima_quincena(hoy, ultima=ultima)
     anio, mes = mes_siguiente(hoy)
     pendientes = apartados_pendientes(presupuestos[0].propietario) if presupuestos else {}
     filas, total, antes, total_mes = [], 0.0, 0.0, 0.0
@@ -257,7 +362,7 @@ def plan_quincenal(presupuestos, hoy):
     else:
         estado_total = 'apartando'
     etiqueta_total, clases_total = ESTADOS_FONDO[estado_total]
-    return {'filas': filas, 'total_quincena': round(total, 2), 'proxima_nomina': nomina,
+    return {'filas': filas, 'total_quincena': round(total, 2), 'proxima_nomina': nomina, 'ultima_nomina': ultima,
             'vence_antes': round(antes, 2), 'n_vencen': sum(1 for f in filas if f['vence_antes']),
             'mes_siguiente': nombre_mes(mes), 'total_proximo_mes': round(total_mes, 2),
             'n_sin_datos': sum(1 for f in filas if f['proximo_mes'].fuente == 'sin_datos'),
@@ -271,9 +376,12 @@ def plan_quincenal(presupuestos, hoy):
 
 @login_required
 def presupuesto_view(request):
-    presupuestos = Presupuesto.objects.filter(propietario=request.user).order_by('-monto_presupuestado')
-    plan = plan_quincenal(presupuestos, timezone.localdate())
-    return render(request, 'presupuesto.html', {'presupuestos': presupuestos, 'hoy': timezone.localdate(), **plan})
+    hoy = timezone.localdate()
+    presupuestos = list(Presupuesto.objects.filter(propietario=request.user)
+                        .select_related('ultimo_pago').order_by('-monto_presupuestado'))
+    ligar_movimientos(presupuestos, hoy)
+    plan = plan_quincenal(presupuestos, hoy)
+    return render(request, 'presupuesto.html', {'presupuestos': presupuestos, 'hoy': hoy, **plan})
 
 
 @login_required
@@ -346,8 +454,10 @@ def apartar_presupuesto(request, presupuesto_id):
 @require_POST
 @login_required
 def quitar_apartado(request, apartado_id):
-    """Quita un apartado que aún no se ha usado (para corregir un monto capturado por error)."""
-    apartado = get_object_or_404(ApartadoPresupuesto, id=apartado_id, propietario=request.user, aplicado=False)
+    """Quita un apartado capturado a mano que aún no se ha usado (para corregir un monto). Los que vienen de
+    una transferencia del libro se quitan borrando o editando el movimiento."""
+    apartado = get_object_or_404(ApartadoPresupuesto, id=apartado_id, propietario=request.user, aplicado=False,
+                                 movimiento__isnull=True)
     apartado.delete()
     messages.success(request, f"Se quitó el apartado de ${apartado.monto:,.2f} de {apartado.presupuesto.categoria}.")
     return redirect('presupuesto')

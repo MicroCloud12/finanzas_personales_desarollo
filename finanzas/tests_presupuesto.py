@@ -26,6 +26,12 @@ class QuincenaTest(TestCase):
         self.assertEqual(proxima_quincena(date(2026, 11, 28)), date(2026, 12, 13))   # el día de nómina ya no cuenta
         self.assertEqual(proxima_quincena(date(2026, 12, 30)), date(2027, 1, 13))
 
+    def test_la_ultima_nomina_registrada_dice_en_que_quincena_vamos(self):
+        self.assertEqual(proxima_quincena(date(2026, 12, 10), ultima=date(2026, 12, 8)), date(2026, 12, 28))   # la del 13 llegó el 8
+        self.assertEqual(proxima_quincena(date(2026, 12, 10), ultima=date(2026, 11, 28)), date(2026, 12, 13))  # la del 13 aún no llega
+        self.assertEqual(proxima_quincena(date(2026, 12, 13), ultima=date(2026, 12, 13)), date(2026, 12, 28))
+        self.assertEqual(proxima_quincena(date(2026, 12, 27), ultima=date(2026, 12, 8)), date(2026, 12, 28))
+
 
 class PlanQuincenalTest(TestCase):
     def setUp(self):
@@ -546,7 +552,8 @@ class ApartadosTest(TestCase):
         # El anillo de la luz (90 %) y la media dona de arriba
         self.assertContains(r, 'stroke-dasharray="90 100"')
         self.assertContains(r, '90%')
-        self.assertContains(r, 'casi completo')
+        self.assertContains(r, 'text-amber-500')                 # el anillo en ámbar dice "casi"; sin etiqueta ni "+ apartar"
+        self.assertNotContains(r, '+ apartar')
         self.assertContains(r, 'value="60.00"')                 # sugerido: lo que falta, no la quincena
         self.assertContains(r, 'Ya lo pagué')
         self.assertContains(r, reverse('apartar_presupuesto', args=[self.luz.id]))
@@ -560,6 +567,103 @@ class ApartadosTest(TestCase):
         self.assertContains(r, '¿Este gasto se divide entre varias personas?')
         self.assertContains(r, 'btn-compartido')
         self.assertContains(r, '<option value="2" selected>')
+
+
+class LibroYPresupuestoTest(TestCase):
+    """El libro de movimientos alimenta el Presupuesto solo: una transferencia "APARTADO RENTA" es un apartado de
+    Renta, un gasto "RENTA" vacía lo apartado como "Ya lo pagué" y queda de último real, y la NÓMINA registrada
+    dice en qué quincena vamos."""
+
+    def setUp(self):
+        self.user = User.objects.create_user('mau', password='x')
+        crear = lambda **kw: Presupuesto.objects.create(propietario=self.user, **kw)
+        self.renta = crear(categoria='Renta', monto_presupuestado=D('9777'), dia_pago=29)
+        self.agua = crear(categoria='Agua', monto_presupuestado=D('650'), personas=2, es_fijo=True)
+        self.client.login(username='mau', password='x')
+
+    def _mov(self, fecha, descripcion, monto, tipo='TRANSFERENCIA', categoria='Transferencia'):
+        return registro_transacciones.objects.create(propietario=self.user, fecha=fecha, descripcion=descripcion,
+                                                     categoria=categoria, monto=D(monto), tipo=tipo)
+
+    def _pagina(self, hoy):
+        with patch('finanzas.views.presupuesto.timezone.localdate', return_value=hoy):
+            return self.client.get(reverse('presupuesto'))
+
+    def test_la_transferencia_con_el_nombre_del_concepto_queda_apartada(self):
+        hoy = date(2026, 12, 10)
+        apartado = self._mov(date(2026, 12, 8), 'APARTADO RENTA', '4888')
+        self._mov(date(2026, 12, 8), 'PAGO TARJETA', '1000')                 # otra transferencia: de ningún concepto
+        self._mov(date(2026, 12, 9), 'RENTABILIDAD FONDO', '300')            # 'renta' solo como palabra completa
+        self._mov(date(2026, 12, 9), 'OXXO', '95', tipo='GASTO', categoria='Gastos varios')
+        r = self._pagina(hoy)
+        self.assertEqual(r.status_code, 200)
+        a = self.renta.apartados.get()
+        self.assertEqual((a.movimiento_id, a.fecha, a.monto, a.aplicado), (apartado.id, date(2026, 12, 8), D('4888.00'), False))
+        self.assertEqual(ApartadoPresupuesto.objects.count(), 1)
+        fila = next(f for f in r.context['filas'] if f['p'].id == self.renta.id)
+        self.assertEqual((fila['apartado'], fila['objetivo'], fila['pct']), (4888.0, 9777.0, 50))
+        self.assertContains(r, 'APARTADO RENTA')
+        self.assertContains(r, '>libro</span>')
+        self.assertNotContains(r, reverse('quitar_apartado', args=[a.id]))   # se quita desde el libro, no aquí
+        self.assertEqual(self.client.post(reverse('quitar_apartado', args=[a.id])).status_code, 404)
+        self._pagina(hoy)                                                     # recargar no lo duplica
+        self.assertEqual(ApartadoPresupuesto.objects.count(), 1)
+        apartado.delete()                                                     # borrar el movimiento se lleva el apartado
+        self.assertEqual(ApartadoPresupuesto.objects.count(), 0)
+
+    def test_el_gasto_con_el_nombre_vacia_lo_apartado_y_queda_de_ultimo_real(self):
+        self._mov(date(2026, 12, 8), 'APARTADO RENTA', '4888')
+        ApartadoPresupuesto.objects.create(propietario=self.user, presupuesto=self.renta, fecha=date(2026, 12, 9), monto=D('5000'))
+        pago = self._mov(date(2026, 12, 29), 'RENTA DICIEMBRE', '9777', tipo='GASTO', categoria='Vivienda')
+        despues = self._mov(date(2026, 12, 30), 'APARTADO RENTA', '500')      # ya es para el siguiente pago
+        r = self._pagina(date(2026, 12, 30))
+        self.renta.refresh_from_db()
+        self.assertEqual((self.renta.ultimo_pago_id, self.renta.monto_real), (pago.id, D('9777.00')))
+        usados = list(self.renta.apartados.filter(aplicado=True))
+        self.assertEqual(sorted(a.monto for a in usados), [D('4888.00'), D('5000.00')])
+        self.assertTrue(all(a.fecha_aplicado == date(2026, 12, 29) for a in usados))
+        pendientes = list(self.renta.apartados.filter(aplicado=False).order_by('fecha', 'id'))
+        self.assertEqual([(a.fecha, a.monto, a.movimiento_id) for a in pendientes],
+                         [(date(2026, 12, 29), D('111.00'), None), (date(2026, 12, 30), D('500.00'), despues.id)])
+        fila = next(f for f in r.context['filas'] if f['p'].id == self.renta.id)
+        self.assertEqual(fila['apartado'], 611.0)
+        self.assertContains(r, 'pagado el 29')
+        self.assertContains(r, '· del libro')
+        self._pagina(date(2026, 12, 31))                                      # el pago no se aplica dos veces
+        self.assertEqual(self.renta.apartados.count(), 4)
+        # Una transferencia de antes del pago que se registra después queda como usada, no pendiente
+        vieja = self._mov(date(2026, 12, 20), 'APARTADO RENTA', '100')
+        self._pagina(date(2026, 12, 31))
+        self.assertTrue(self.renta.apartados.get(movimiento=vieja).aplicado)
+
+    def test_gasto_compartido_distingue_mi_parte_del_precio_completo(self):
+        self._mov(date(2026, 12, 1), 'AGUA', '325', tipo='GASTO', categoria='Servicios')          # mi mitad
+        self._pagina(date(2026, 12, 2))
+        self.agua.refresh_from_db()
+        self.assertEqual(self.agua.monto_real, D('650.00'))
+        self._mov(date(2026, 12, 3), 'PAGO AGUA COMPLETO', '700', tipo='GASTO', categoria='Servicios')  # >= 1.5 x mi parte
+        self._pagina(date(2026, 12, 4))
+        self.agua.refresh_from_db()
+        self.assertEqual(self.agua.monto_real, D('700.00'))
+        # Con recibos procesados, el último real lo dicen los recibos, no el gasto
+        HistorialReciboServicio.objects.create(propietario=self.user, presupuesto=self.agua, fecha_emision=date(2026, 12, 5),
+                                               monto_total=D('640'), archivo_drive_id='agua-dic')
+        self.agua.monto_real = D('640')
+        self.agua.save(update_fields=['monto_real'])
+        self._mov(date(2026, 12, 6), 'AGUA', '320', tipo='GASTO', categoria='Servicios')
+        self._pagina(date(2026, 12, 7))
+        self.agua.refresh_from_db()
+        self.assertEqual(self.agua.monto_real, D('640.00'))
+
+    def test_la_nomina_registrada_mueve_la_proxima_quincena(self):
+        self._mov(date(2026, 12, 8), 'NOMINA', '19363.20', tipo='INGRESO', categoria='Nomina')
+        r = self._pagina(date(2026, 12, 10))
+        self.assertEqual((r.context['ultima_nomina'], r.context['proxima_nomina']), (date(2026, 12, 8), date(2026, 12, 28)))
+        self.assertContains(r, 'Tu última nómina llegó el')
+        registro_transacciones.objects.all().delete()                         # sin nómina reciente: los días fijos
+        r = self._pagina(date(2026, 12, 10))
+        self.assertEqual((r.context['ultima_nomina'], r.context['proxima_nomina']), (None, date(2026, 12, 13)))
+        self.assertNotContains(r, 'Tu última nómina llegó el')
 
 
 class LoteDeRecibosTest(TestCase):

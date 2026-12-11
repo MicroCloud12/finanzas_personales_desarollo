@@ -10,12 +10,16 @@
   {% if f.apartados %}
   <ul class="mt-2 space-y-1">
     {% for a in f.apartados %}
-    <li class="flex items-center justify-between text-[11px] text-gray-600">
-      <span>{{ a.fecha|date:"d M" }} · <strong class="text-gray-800">{{ a.monto|dinero:2 }}</strong></span>
-      <form method="post" action="{% url 'quitar_apartado' a.id %}" class="inline">
+    <li class="flex items-center justify-between gap-2 text-[11px] text-gray-600">
+      <span class="min-w-0 truncate">{{ a.fecha|date:"d M" }} · <strong class="text-gray-800">{{ a.monto|dinero:2 }}</strong>{% if a.movimiento %} · <span class="text-gray-500" title="Viene de tu libro de movimientos">{{ a.movimiento.descripcion|truncatechars:28 }}</span>{% endif %}</span>
+      {% if a.movimiento %}
+      <span class="shrink-0 rounded-full bg-white border border-indigo-100 px-1.5 text-[10px] text-indigo-500" title="Viene del libro: para quitarlo, borra o edita ese movimiento">libro</span>
+      {% else %}
+      <form method="post" action="{% url 'quitar_apartado' a.id %}" class="inline shrink-0">
         {% csrf_token %}
         <button type="submit" class="px-1 text-gray-400 hover:text-red-600 font-bold" title="Quitar este apartado" aria-label="Quitar el apartado de {{ a.monto|dinero:2 }}">×</button>
       </form>
+      {% endif %}
     </li>
     {% endfor %}
   </ul>
@@ -25,6 +29,6 @@
     <button type="submit" class="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900">✓ Ya lo pagué: vaciar lo apartado</button>
   </form>
   {% else %}
-  <p class="mt-2 text-[10px] text-gray-500">Aún no has apartado nada para este pago.</p>
+  <p class="mt-2 text-[10px] text-gray-500">Aún no has apartado nada para este pago. Una transferencia en tu libro que diga <span class="font-mono">APARTADO {{ p.categoria|upper }}</span> se suma aquí sola.</p>
   {% endif %}
 </div>

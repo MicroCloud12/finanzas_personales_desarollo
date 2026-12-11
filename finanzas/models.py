@@ -1079,6 +1079,12 @@ class Presupuesto(models.Model):
         max_length=100, blank=True, default='',
         help_text="Con quién lo compartes (ej. Mamá); solo informativo."
     )
+    # Liga con el libro: el último gasto con el nombre del concepto que ya vació lo apartado (lo pone la
+    # pantalla de Presupuesto al cargar; cada gasto se aplica una sola vez).
+    ultimo_pago = models.ForeignKey(
+        'registro_transacciones', on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+        help_text="Último gasto del libro con el nombre del concepto que se tomó como pago."
+    )
 
     objects = _EncryptedManagerBase()
 
@@ -1142,6 +1148,11 @@ class ApartadoPresupuesto(models.Model):
     presupuesto = models.ForeignKey(Presupuesto, on_delete=models.CASCADE, related_name='apartados')
     fecha = models.DateField(default=date.today)
     monto = EncryptedDecimalField(max_digits=12, decimal_places=2)
+    # Transferencia del libro de la que salió este apartado (APARTADO RENTA -> Renta); se quita borrando el movimiento.
+    movimiento = models.OneToOneField(
+        'registro_transacciones', on_delete=models.CASCADE, null=True, blank=True, related_name='apartado_presupuesto',
+        help_text="Transferencia del libro que se tomó como apartado de este concepto."
+    )
     aplicado = models.BooleanField(default=False, help_text="Ya se usó para pagar el recibo")
     fecha_aplicado = models.DateField(null=True, blank=True)
     creado = models.DateTimeField(auto_now_add=True)
