@@ -128,11 +128,11 @@ class CifradoEnSqlCrudoTest(TestCase):
             ("finanzas_pagoamortizacion", cuota.id, ["capital", "interes", "iva", "saldo_insoluto", "pago_total"], ["6500", "2025", "8849"]),
             ("finanzas_amortizacionpendiente", amort_pend.id, ["datos_json", "nombre_archivo"], ["6500", "tabla_bbva"]),
             ("finanzas_factura", fac.id, ["tienda", "total", "datos_facturacion", "archivo_drive_id"], ["WALMART", "980.40", "XAXX010101000", "drive_file_abc123"]),
-            ("finanzas_portfoliohistory", hist_port.id, ["valor_total", "capital_invertido", "ganancia_no_realizada"], ["350", "300", "50"]),
+            ("finanzas_portfoliohistory", hist_port.id, ["valor_total", "capital_invertido", "ganancia_no_realizada"], ["350.00", "300.00", "50.00"]),
             ("finanzas_presupuesto", pres.id, ["categoria", "monto_presupuestado", "monto_real", "compartido_con"], ["Electricidad", "1250", "1190", "Lupita"]),
             ("finanzas_historialreciboservicio", recibo.id, ["monto_total", "datos_json", "archivo_drive_id"], ["1190", "310 kWh", "cfe_nov_2026"]),
             ("finanzas_aliascomercio", alias.id, ["texto_banco", "descripcion", "categoria"], ["UBER", "Transporte"]),
-            ("finanzas_apartadopresupuesto", apartado.id, ["monto"], ["312"]),
+            ("finanzas_apartadopresupuesto", apartado.id, ["monto"], ["312.50"]),
         ]
 
         prefijo_ana = f"{ENC_PREFIX}{self.ana.id}:"
