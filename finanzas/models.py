@@ -925,10 +925,19 @@ class TiendaFacturacion(models.Model):
     """
     TABLA 1: CONFIGURACIÓN (El Cerebro)
     Define qué datos necesitamos pedirle a la IA para cada tienda.
+    `propietario=None` representa plantillas globales de solo lectura (administradas en /admin/);
+    las personalizaciones de cada cliente se guardan aisladas bajo su propio `propietario`.
     """
+    propietario = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='tiendas_facturacion',
+    )
     tienda = models.CharField(
         max_length=150,
-        unique=True,
+        db_index=True,
         help_text="Nombre normalizado de la tienda (ej. WALMART, OXXO)"
     )
     campos_requeridos = models.JSONField(
@@ -946,8 +955,17 @@ class TiendaFacturacion(models.Model):
         help_text="Indica si el usuario ya confirmó que esta configuración es correcta/completa."
     )
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['propietario', 'tienda'],
+                name='uniq_tienda_facturacion_por_usuario',
+            ),
+        ]
+
     def __str__(self):
-        return f"Configuración para {self.tienda}"
+        sufijo = f" ({self.propietario.username})" if self.propietario_id else " (Global)"
+        return f"Configuración para {self.tienda}{sufijo}"
 
 
 class Factura(models.Model):
@@ -1140,7 +1158,7 @@ class ApartadoPresupuesto(models.Model):
 
 
 class HistorialReciboServicio(models.Model):
-    BLIND_INDEX_FIELDS = {'archivo_drive_id': ('archivo_drive_hash', 'global')}
+    BLIND_INDEX_FIELDS = {'archivo_drive_id': ('archivo_drive_hash', 'user')}
 
     propietario = models.ForeignKey(User, on_delete=models.CASCADE)
     presupuesto = models.ForeignKey(Presupuesto, on_delete=models.CASCADE, related_name='historial_recibos')
@@ -1148,13 +1166,17 @@ class HistorialReciboServicio(models.Model):
     monto_total = EncryptedDecimalField(max_digits=12, decimal_places=2)
     datos_json = EncryptedJSONField(default=dict)
     archivo_drive_id = EncryptedCharField(max_length=255)
-    archivo_drive_hash = models.CharField(max_length=64, unique=True, editable=False, default='')
+    archivo_drive_hash = models.CharField(max_length=64, editable=False, default='', db_index=True)
     fecha_creacion = models.DateTimeField(auto_now_add=True)
 
     objects = _EncryptedManagerBase()
 
+    class Meta:
+        unique_together = ('propietario', 'archivo_drive_hash')
+
     def validate_unique(self, exclude=None):
-        self.archivo_drive_hash = global_blind_index(self.archivo_drive_id)
+        if self.propietario_id:
+            self.archivo_drive_hash = blind_index(self.propietario_id, self.archivo_drive_id)
         super().validate_unique(exclude=exclude)
 
     def save(self, *args, **kwargs):

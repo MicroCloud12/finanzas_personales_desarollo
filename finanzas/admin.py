@@ -20,6 +20,6 @@ class UsoIAAdmin(admin.ModelAdmin):
 
 @admin.register(TiendaFacturacion)
 class TiendaFacturacionAdmin(admin.ModelAdmin):
-    list_display = ('tienda', 'url_portal', 'configuracion_finalizada')
+    list_display = ('tienda', 'propietario', 'url_portal', 'configuracion_finalizada')
     list_filter = ('configuracion_finalizada',)
-    search_fields = ('tienda',)
+    search_fields = ('tienda', 'propietario__username')

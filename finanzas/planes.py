@@ -57,6 +57,23 @@ def registrar_documentos(user, n: int, hoy=None) -> None:
         UsoIA.objects.filter(pk=uso.pk).update(documentos=F('documentos') + n)
 
 
+def reservar_documentos(user, solicitados: int, hoy=None) -> int:
+    """Reserva de forma atómica (con bloqueo de fila `select_for_update`) hasta `solicitados` documentos
+    dentro del tope mensual del usuario. Devuelve cuántos documentos quedaron reservados (0 si sin cuota)."""
+    from .models import UsoIA
+    if solicitados <= 0:
+        return 0
+    hoy = hoy or timezone.localdate()
+    tope = tope_documentos(user)
+    with transaction.atomic():
+        uso, _ = UsoIA.objects.select_for_update().get_or_create(usuario=user, anio=hoy.year, mes=hoy.month)
+        disponibles = max(0, tope - (uso.documentos or 0))
+        asignados = min(solicitados, disponibles)
+        if asignados > 0:
+            UsoIA.objects.filter(pk=uso.pk).update(documentos=F('documentos') + asignados)
+        return asignados
+
+
 def puede_procesar(user) -> bool:
     """¿Le quedan documentos con IA este mes?"""
     return documentos_restantes(user) > 0

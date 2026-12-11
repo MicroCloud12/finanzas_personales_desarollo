@@ -13,6 +13,7 @@ from ..utils import parse_date_safely
 from ..services.finance_service import DebtService
 from ..tasks import (
     process_drive_amortizations,
+    registrar_dueno_tarea,
 )
 from ..forms import (
     DeudaForm, PagoAmortizacionForm
@@ -175,14 +176,18 @@ def vista_procesamiento_deudas(request, deuda_id):
         'redirect_url': reverse('revisar_amortizaciones', args=[deuda.id]),
     })
 
+@require_POST
 @login_required
 def iniciar_procesamiento_deudas(request, deuda_id):
-    """Inicia la tarea de Celery para procesar las tablas de amortización."""
+    """Inicia la tarea de Celery para procesar las tablas de amortización de una deuda propia."""
+    deuda = get_object_or_404(Deuda, id=deuda_id, propietario=request.user)
     try:
-        task = process_drive_amortizations.delay(request.user.id, deuda_id)
+        task = process_drive_amortizations.delay(request.user.id, deuda.id)
+        registrar_dueno_tarea(task.id, request.user.id, request=request)
         return JsonResponse({"task_id": task.id}, status=202)
-    except Exception as e:
-        return JsonResponse({"error": f"No se pudo iniciar la tarea: {str(e)}"}, status=400)
+    except Exception:
+        logger.exception("No se pudo iniciar process_drive_amortizations para usuario %s", request.user.id)
+        return JsonResponse({"error": "No se pudo iniciar la sincronización en este momento."}, status=500)
 
 @login_required
 def revisar_amortizaciones(request, deuda_id):
@@ -195,48 +200,40 @@ def revisar_amortizaciones(request, deuda_id):
     }
     return render(request, 'revisar_amortizaciones.html', context)
 
+@require_POST
 @login_required
 def aprobar_amortizacion(request, pendiente_id):
     """Crea los registros de PagoAmortizacion a partir de una tabla pendiente."""
     pendiente = get_object_or_404(AmortizacionPendiente, id=pendiente_id, propietario=request.user)
     deuda = pendiente.deuda
+    cuotas_json = pendiente.datos_json
 
-    if request.method == 'POST':
-        cuotas_json = pendiente.datos_json
-        
-        # Borramos la tabla de amortización existente para evitar duplicados
-        PagoAmortizacion.objects.filter(deuda=deuda).delete()
+    PagoAmortizacion.objects.filter(deuda=deuda).delete()
 
-        for i, cuota_data in enumerate(cuotas_json, 1):
-            PagoAmortizacion.objects.create(
-                deuda=deuda,
-                numero_cuota=i,
-                fecha_vencimiento=parse_date_safely(cuota_data.get("fecha_vencimiento")),
-                capital=Decimal(str(cuota_data.get("capital", 0.0))),
-                interes=Decimal(str(cuota_data.get("interes", 0.0))),
-                iva=Decimal(str(cuota_data.get("iva", 0.0))),
-                saldo_insoluto=Decimal(str(cuota_data.get("saldo_insoluto", 0.0)))
-            )
-        
-        pendiente.estado = 'aprobada'
-        pendiente.save()
-        messages.success(request, f"Tabla de amortización del archivo '{pendiente.nombre_archivo}' aprobada y aplicada.")
-        return redirect('detalle_deuda', deuda_id=deuda.id)
+    for i, cuota_data in enumerate(cuotas_json, 1):
+        PagoAmortizacion.objects.create(
+            deuda=deuda,
+            numero_cuota=i,
+            fecha_vencimiento=parse_date_safely(cuota_data.get("fecha_vencimiento")),
+            capital=Decimal(str(cuota_data.get("capital", 0.0))),
+            interes=Decimal(str(cuota_data.get("interes", 0.0))),
+            iva=Decimal(str(cuota_data.get("iva", 0.0))),
+            saldo_insoluto=Decimal(str(cuota_data.get("saldo_insoluto", 0.0))),
+        )
 
-    return redirect('revisar_amortizaciones', deuda_id=deuda.id)
+    pendiente.estado = 'aprobada'
+    pendiente.save()
+    messages.success(request, f"Tabla de amortización del archivo '{pendiente.nombre_archivo}' aprobada y aplicada.")
+    return redirect('detalle_deuda', deuda_id=deuda.id)
 
+@require_POST
 @login_required
 def rechazar_amortizacion(request, pendiente_id):
     """Marca una tabla de amortización pendiente como rechazada."""
     pendiente = get_object_or_404(AmortizacionPendiente, id=pendiente_id, propietario=request.user)
     deuda_id = pendiente.deuda.id
-
-    if request.method == 'POST':
-        pendiente.estado = 'rechazada'
-        pendiente.save()
-        messages.success(request, f"La tabla de amortización del archivo '{pendiente.nombre_archivo}' ha sido rechazada.")
-        return redirect('revisar_amortizaciones', deuda_id=deuda_id)
-
-    # Si se accede por GET, simplemente redirigir
+    pendiente.estado = 'rechazada'
+    pendiente.save()
+    messages.success(request, f"La tabla de amortización del archivo '{pendiente.nombre_archivo}' ha sido rechazada.")
     return redirect('revisar_amortizaciones', deuda_id=deuda_id)
 

@@ -9,7 +9,7 @@ urlpatterns = [
     path('enviar-pregunta/', views.enviar_pregunta, name='enviar_pregunta'),
     path('transacciones/', views.crear_transacciones, name='crear_transacciones'),
     path('registrousuarios/', views.registro, name='registro_usuarios'),
-    path('login/', auth_views.LoginView.as_view(template_name='iniciosesion.html'), name='login'),
+    path('login/', views.RateLimitedLoginView.as_view(), name='login'),
     path('logout/', auth_views.LogoutView.as_view(), name='logout'),
     path('dashboard/', views.vista_dashboard, name='dashboard'),
     path('resumen/', views.vista_resumen, name='resumen'),

@@ -299,8 +299,13 @@ def conciliar_csv(request):
         if not archivo or cuenta is None:
             messages.error(request, "Elige el archivo del banco y la cuenta a la que pertenece.")
             return redirect('resumen')
+        if getattr(archivo, 'size', 0) > 5 * 1024 * 1024:
+            messages.error(request, "El archivo CSV supera el tamaño máximo permitido de 5 MB.")
+            return redirect('resumen')
         try:
-            filas, es_santander = leer_csv(decodificar(archivo.read()))
+            filas, es_santander = leer_csv(decodificar(archivo.read(5 * 1024 * 1024 + 1)))
+            if len(filas) > 5000:
+                raise ValueError("el archivo excede el límite de 5,000 movimientos por lote")
             if not es_santander or not filas or any(f['saldo'] is None for f in filas):
                 raise ValueError("necesito el estado de cuenta tal como lo exporta el banco (con la columna SALDO)")
         except (ValueError, UnicodeDecodeError) as e:

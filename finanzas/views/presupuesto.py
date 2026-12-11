@@ -16,7 +16,7 @@ from django.views.decorators.http import require_POST
 
 from ..forms import PresupuestoForm
 from ..services import GoogleDriveService, get_gemini_service
-from ..tasks import process_drive_utility_bills, carpeta_recibos
+from ..tasks import carpeta_recibos, process_drive_utility_bills, registrar_dueno_tarea
 from ..models import (ApartadoPresupuesto, Presupuesto, HistorialReciboServicio, registro_transacciones,
                       proximo_dia_del_mes)
 from ..services.prediccion import (Recibo, Prediccion, cadencia_dias, proxima_fecha, estimar_monto,  # noqa: F401
@@ -393,14 +393,16 @@ def buscar_recibos_presupuesto(request, presupuesto_id):
         archivos = carpeta_recibos(GoogleDriveService(request.user), categoria_lower)
     except ValueError as e:  # falta la carpeta 'Recibos' o la subcarpeta
         return _aviso(request, str(e), 404)
-    except Exception as e:
-        return _aviso(request, f"Error al acceder a Google Drive: {e}. Recuerda vincular tu cuenta.", 500, messages.error)
+    except Exception:
+        logger.exception("Error accediendo a Google Drive en buscar_recibos_presupuesto para usuario %s", request.user.id)
+        return _aviso(request, "No pudimos acceder a tu Google Drive. Verifica que tu cuenta siga vinculada.", 500, messages.error)
 
     if _es_ajax(request):
         return JsonResponse({'cantidad': len(archivos)})
     messages.success(request, f"Se encontró la carpeta '{categoria_lower}' en Drive con {len(archivos)} archivo(s). ¡Listo para el siguiente paso!")
     return redirect('presupuesto')
 
+@require_POST
 @login_required
 def procesar_recibos_anteriores_presupuesto(request, presupuesto_id):
     if not _es_ajax(request):
@@ -413,14 +415,15 @@ def procesar_recibos_anteriores_presupuesto(request, presupuesto_id):
 
     try:
         task = process_drive_utility_bills.delay(request.user.id, presupuesto.id, categoria_lower)
+        registrar_dueno_tarea(task.id, request.user.id, request=request)
         return JsonResponse({
             'success': True,
             'task_id': task.id,
             'mensaje': 'Tus recibos se están procesando en segundo plano. Los resultados aparecerán pronto.'
         })
-    except Exception as e:
+    except Exception:
         logger.exception("Error al encolar process_drive_utility_bills")
-        return JsonResponse({'error': f'Ocurrió un error al encolar la tarea: {str(e)}'}, status=500)
+        return JsonResponse({'error': 'Ocurrió un error al iniciar el procesamiento de recibos.'}, status=500)
 
 def _contexto_historial_ia(presupuesto, recibos, fuente, hoy, anio, mes, siguiente, paso):
     if fuente == 'recibos':
@@ -465,6 +468,7 @@ def _fecha_predicha_valida(texto_fecha, hoy, ultima_fecha, respaldo):
     return respaldo
 
 
+@require_POST
 @login_required
 def predecir_recibo_presupuesto(request, presupuesto_id):
     """Botón "Predecir recibo del próximo mes": usa Gemini IA considerando consumo histórico,
@@ -544,9 +548,9 @@ def predecir_recibo_presupuesto(request, presupuesto_id):
             'mensaje': mensaje,
         })
 
-    except Exception as e:
+    except Exception:
         logger.exception("Error al predecir recibo")
-        return JsonResponse({'error': f'Ocurrió un error al predecir: {str(e)}'}, status=500)
+        return JsonResponse({'error': 'Ocurrió un error inesperado al generar el pronóstico.'}, status=500)
 
 @login_required
 def revisar_historicos(request):

@@ -8,15 +8,34 @@ PUBLIC_DISCOVERY_PATHS = PUBLIC_MARKDOWN_PATHS | {
     '/registrousuarios/',
 }
 
+CSP_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://syncfy.com https://*.syncfy.com https://cdn.belvo.io https://*.belvo.io; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://syncfy.com https://*.syncfy.com; "
+    "font-src 'self' https://fonts.gstatic.com data:; "
+    "img-src 'self' data: https:; "
+    "connect-src 'self' https://syncfy.com https://*.syncfy.com wss://*.syncfy.com https://*.belvo.io https://*.belvo.com; "
+    "frame-src 'self' https://syncfy.com https://*.syncfy.com https://*.belvo.io https://*.belvo.com; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'; "
+    "form-action 'self' https://www.mercadopago.com.mx https://accounts.google.com"
+)
+
 
 class AgentDiscoveryHeadersMiddleware:
-    """Agrega cabeceras RFC 8288 Link y Vary: Accept en las páginas públicas para descubrimiento por agentes."""
+    """Agrega cabeceras de seguridad (CSP, Permissions-Policy) y RFC 8288 Link / Vary en páginas públicas."""
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
         response = self.get_response(request)
+
+        if 'Content-Security-Policy' not in response:
+            response['Content-Security-Policy'] = CSP_POLICY
+        if 'Permissions-Policy' not in response:
+            response['Permissions-Policy'] = 'camera=(), microphone=(), geolocation=()'
 
         if request.path in PUBLIC_MARKDOWN_PATHS:
             patch_vary_headers(response, ['Accept'])

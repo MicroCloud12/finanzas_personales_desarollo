@@ -13,6 +13,7 @@ En el sandbox los bancos son ficticios (Erebor, Gringotts…) y las credenciales
 la documentación de Belvo (ver README).
 """
 import os
+import re
 from datetime import date
 
 import requests
@@ -109,19 +110,41 @@ class Belvo(ProveedorBancario):
                             logo=i.get("icon_logo") or i.get("logo") or "")
                 for i in datos if i.get("name")]
 
+    @staticmethod
+    def _external_id(usuario) -> str:
+        prefijo = (os.getenv("BELVO_ID_PREFIJO") or "pv").strip() or "pv"
+        return f"{prefijo}-{usuario.pk}"
+
+    @staticmethod
+    def _validar_id_seguro(link_id: str) -> str:
+        limpio = (link_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", limpio):
+            raise ErrorProveedor("Identificador de conexión bancaria inválido.")
+        return limpio
+
     def crear_token_widget(self, usuario):
-        """Token para el Belvo Connect Widget. Las credenciales del banco las captura el usuario
-        directamente en el widget; a nosotros solo nos llega el link_id."""
+        """Token para el Belvo Connect Widget, ligado al external_id del usuario autenticado."""
         cuerpo = {
             "id": self.secret_id,
             "password": self.secret_password,
-            "scopes": "read_institutions,write_links",
-            "widget": {"branding": {"company_name": "Finanzas Personales"}},
+            "scopes": "read_institutions,write_links,read_links",
+            "external_id": self._external_id(usuario),
+            "widget": {"branding": {"company_name": "Prisma Vault"}},
         }
         datos = self._pedir("POST", "/api/token/", json=cuerpo) or {}
         if not datos.get("access"):
             raise ErrorProveedor("Belvo no devolvió el token del widget.")
         return datos
+
+    def link_desde_widget(self, link_id, usuario) -> str:
+        """Valida formato seguro del link_id y comprueba que no pertenezca a otro external_id en Belvo."""
+        limpio = self._validar_id_seguro(link_id)
+        info = self._pedir("GET", f"/api/links/{limpio}/")
+        if isinstance(info, dict):
+            ext = (info.get("external_id") or "").strip()
+            if ext and ext != self._external_id(usuario):
+                raise ErrorProveedor("La conexión bancaria devuelta no corresponde a tu usuario.")
+        return limpio
 
     def cuentas(self, link_id):
         """Primero lo que Belvo ya tiene guardado; si no hay nada, le pide traerlas del banco (POST)."""
@@ -189,7 +212,8 @@ class Belvo(ProveedorBancario):
         return fila
 
     def eliminar_link(self, link_id):
-        self._pedir("DELETE", f"/api/links/{link_id}/")
+        limpio = self._validar_id_seguro(link_id)
+        self._pedir("DELETE", f"/api/links/{limpio}/")
 
 
 def _mensaje_error(r):

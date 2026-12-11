@@ -256,14 +256,14 @@ class Syncfy(ProveedorBancario):
         """El widget devuelve el id_credential; el link que se guarda lleva delante el id_user del
         usuario que está conectando (lo pone el servidor, así nadie puede colar el de otro)."""
         id_credential = (link_id or "").strip().split(":")[-1]
-        if not id_credential:
-            raise ErrorProveedor("Syncfy no devolvió el id de la credencial.")
+        if not id_credential or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", id_credential):
+            raise ErrorProveedor("Syncfy no devolvió un identificador de credencial válido.")
         return f"{self.id_usuario(usuario)}:{id_credential}"
 
     @staticmethod
     def _partes(link_id):
         id_user, _, id_credential = (link_id or "").partition(":")
-        if not (id_user and id_credential):
+        if not (id_user and id_credential) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", id_credential):
             raise ErrorProveedor("La conexión no tiene un link válido de Syncfy (id_user:id_credential); vuelve a vincular el banco.")
         return id_user, id_credential
 

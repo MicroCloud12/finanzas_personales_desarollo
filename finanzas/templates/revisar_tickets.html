@@ -101,7 +101,7 @@
                 {% url 'aprobar_ticket' ticket.id as url_aprobar_uno %}
                 {% include 'partials/_boton_aprobar.html' with formaction=url_aprobar_uno titulo="Aprobar individualmente" only %}
                 {% url 'rechazar_ticket' ticket.id as url_rechazar_uno %}
-                {% include 'partials/_boton_rechazar.html' with href=url_rechazar_uno icono="x" titulo="Rechazar individualmente" only %}
+                {% include 'partials/_boton_rechazar.html' with formaction=url_rechazar_uno icono="x" titulo="Rechazar individualmente" only %}
             </div>
         </td>
     </tr>

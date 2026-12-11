@@ -18,8 +18,24 @@ function showToast(message, type = 'info', duracion = 5000) {
     setTimeout(() => toast.remove(), duracion);
 }
 
-const getJSON = async url => {
-    const r = await fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } });
+function getCookie(name) {
+    if (!document.cookie) return '';
+    for (const raw of document.cookie.split(';')) {
+        const c = raw.trim();
+        if (c.startsWith(name + '=')) return decodeURIComponent(c.slice(name.length + 1));
+    }
+    return '';
+}
+
+function getCsrfToken() {
+    const input = document.querySelector('input[name="csrfmiddlewaretoken"]');
+    return (input && input.value) || getCookie('csrftoken');
+}
+
+const getJSON = async (url, method = 'GET') => {
+    const headers = { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' };
+    if (method !== 'GET') headers['X-CSRFToken'] = getCsrfToken();
+    const r = await fetch(url, { method, headers });
     const texto = await r.text();
     try {
         return JSON.parse(texto);
@@ -27,6 +43,8 @@ const getJSON = async url => {
         return { error: `El servidor respondió con código ${r.status}. Reinicia el servidor de Django e intenta de nuevo.` };
     }
 };
+
+const postJSON = url => getJSON(url, 'POST');
 const dormir = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // Muestra el spinner del botón mientras corre `trabajo` y siempre restaura el ícono.
@@ -62,7 +80,7 @@ function buscarRecibos(btn) {
 // El toast se deja leer unos segundos antes de recargar la tabla con la columna "Próximo mes" actualizada.
 function predecirRecibo(btn) {
     conSpinner(btn, '.icon-magia', '.icon-spinner-magia', 'Ocurrió un error al predecir el recibo.', async () => {
-        const data = await getJSON(btn.dataset.url);
+        const data = await postJSON(btn.dataset.url);
         if (data.error) return showToast(data.error, 'error', 9000);
         if (data.success) {
             window.location.reload();
@@ -88,7 +106,7 @@ function procesarRecibosAnteriores(btn) {
     const progreso = texto => { badge.textContent = texto; badge.classList.toggle('hidden', !texto); };
     const cancelado = () => btn.dataset.cancelado === '1';
     conSpinner(btn, '.icon-procesar', '.icon-spinner-procesar', 'Ocurrió un error al procesar los recibos.', async () => {
-        const data = await getJSON(btn.dataset.url);
+        const data = await postJSON(btn.dataset.url);
         if (data.error) return showToast(data.error, 'error');
         if (!data.task_id) return showToast(data.mensaje || 'Hecho', 'info');
         btn.dataset.taskId = data.task_id;

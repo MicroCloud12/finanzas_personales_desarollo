@@ -50,8 +50,13 @@ def vista_dashboard(request):
 
     current_year = datetime.now().year
     current_month = datetime.now().month
-    year = int(request.GET.get('year', current_year))
-    month = int(request.GET.get('month', current_month))
+    try:
+        year = int(request.GET.get('year', current_year))
+        month = int(request.GET.get('month', current_month))
+        if not (1900 <= year <= 2100 and 1 <= month <= 12):
+            raise ValueError
+    except (TypeError, ValueError):
+        year, month = current_year, current_month
     fin_de_mes = date(year, month, calendar.monthrange(year, month)[1])
     es_mes_actual = (year, month) == (current_year, current_month)
     corte = min(fin_de_mes, date.today())      # mes en curso: saldos a HOY, no al 30
@@ -172,7 +177,9 @@ def datos_gastos_categoria(request):
     try:
         year = int(request.GET.get('year', datetime.now().year))
         month = int(request.GET.get('month', datetime.now().month))
-    except ValueError:
+        if not (1900 <= year <= 2100 and 1 <= month <= 12):
+            raise ValueError
+    except (TypeError, ValueError):
         return JsonResponse({'error': 'Formato de fecha inválido'}, status=400)
 
     es_ingreso = request.GET.get('tipo') == 'INGRESO'
@@ -217,7 +224,9 @@ def datos_presupuesto(request):
     try:
         year = int(request.GET.get('year', datetime.now().year))
         month = int(request.GET.get('month', datetime.now().month))
-    except ValueError:
+        if not (1900 <= year <= 2100 and 1 <= month <= 12):
+            raise ValueError
+    except (TypeError, ValueError):
         return JsonResponse({'error': 'Formato de fecha inválido'}, status=400)
 
     presupuestos = Presupuesto.objects.filter(propietario=request.user).filter(

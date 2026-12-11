@@ -14,6 +14,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from ..utils import parse_date_safely
 from ..tasks import (
     process_drive_investments,
+    registrar_dueno_tarea,
     update_user_portfolio_history,
 )
 from ..forms import (
@@ -70,14 +71,17 @@ def vista_portafolio(request):
     }
     return render(request, 'portafolio.html', context)
 
+@require_POST
 @login_required
 def iniciar_procesamiento_inversiones(request):
     """Inicia el procesamiento automático de inversiones."""
     try:
         task = process_drive_investments.delay(request.user.id)
+        registrar_dueno_tarea(task.id, request.user.id, request=request)
         return JsonResponse({"task_id": task.id}, status=202)
-    except Exception as e:
-        return JsonResponse({"error": f"No se pudo iniciar la tarea: {str(e)}"}, status=400)
+    except Exception:
+        logger.exception("No se pudo iniciar process_drive_investments para usuario %s", request.user.id)
+        return JsonResponse({"error": "No se pudo iniciar la sincronización en este momento."}, status=500)
 
 @login_required
 def vista_procesamiento_inversiones(request):
@@ -126,54 +130,48 @@ def _aprobar_pendiente(usuario, pending):
     pending.estado = 'aprobada'
     pending.save()
 
+@require_POST
 @login_required
 def aprobar_inversion(request, inversion_id):
-    """
-    Aprueba una inversión pendiente, la convierte en una inversión real y la elimina de la lista de pendientes.
-    """
+    """Aprueba una inversión pendiente y la convierte en una inversión real."""
     pending = get_object_or_404(PendingInvestment, id=inversion_id, propietario=request.user)
-    
-    if request.method == 'POST':
-        _aprobar_pendiente(request.user, pending)
-        update_user_portfolio_history.delay(request.user.id)
-        messages.success(request, f"Inversión en {pending.datos_json.get('nombre_activo')} aprobada correctamente.")
-        return redirect('revisar_inversiones')
-
+    _aprobar_pendiente(request.user, pending)
+    update_user_portfolio_history.delay(request.user.id)
+    messages.success(request, f"Inversión en {pending.datos_json.get('nombre_activo')} aprobada correctamente.")
     return redirect('revisar_inversiones')
 
+@require_POST
 @login_required
 def aprobar_todas_inversiones(request):
     """Aprueba todas las inversiones pendientes; las que traigan datos inválidos se quedan pendientes."""
-    if request.method == 'POST':
-        aprobadas, omitidas = 0, []
-        for pending in PendingInvestment.objects.filter(propietario=request.user, estado='pendiente'):
-            try:
-                _aprobar_pendiente(request.user, pending)
-                aprobadas += 1
-            except (InvalidOperation, TypeError, ValueError, ZeroDivisionError):
-                omitidas.append(pending.datos_json.get('nombre_activo') or pending.datos_json.get('emisora_ticker') or f"#{pending.id}")
-        if aprobadas:
-            update_user_portfolio_history.delay(request.user.id)
-            messages.success(request, f"{aprobadas} inversion{'es' if aprobadas != 1 else ''} aprobada{'s' if aprobadas != 1 else ''} correctamente.")
-        elif not omitidas:
-            messages.warning(request, "No hay inversiones pendientes por aprobar.")
-        if omitidas:
-            messages.info(request, f"Se quedaron pendientes por datos incompletos: {', '.join(omitidas)}. Revísalas una por una.")
+    aprobadas, omitidas = 0, []
+    for pending in PendingInvestment.objects.filter(propietario=request.user, estado='pendiente'):
+        try:
+            _aprobar_pendiente(request.user, pending)
+            aprobadas += 1
+        except (InvalidOperation, TypeError, ValueError, ZeroDivisionError):
+            omitidas.append(pending.datos_json.get('nombre_activo') or pending.datos_json.get('emisora_ticker') or f"#{pending.id}")
+    if aprobadas:
+        update_user_portfolio_history.delay(request.user.id)
+        messages.success(request, f"{aprobadas} inversion{'es' if aprobadas != 1 else ''} aprobada{'s' if aprobadas != 1 else ''} correctamente.")
+    elif not omitidas:
+        messages.warning(request, "No hay inversiones pendientes por aprobar.")
+    if omitidas:
+        messages.info(request, f"Se quedaron pendientes por datos incompletos: {', '.join(omitidas)}. Revísalas una por una.")
     return redirect('revisar_inversiones')
 
+@require_POST
 @login_required
 def rechazar_inversion(request, inversion_id):
-    """
-    Rechaza (elimina) una inversión pendiente.
-    """
+    """Rechaza una inversión pendiente."""
     PendingInvestment.objects.filter(id=inversion_id, propietario=request.user).update(estado='rechazada')
     return redirect('revisar_inversiones')
 
+@require_POST
 @login_required
 def rechazar_todas_inversiones(request):
-    if request.method == 'POST':
-        n = PendingInvestment.objects.filter(propietario=request.user, estado='pendiente').update(estado='rechazada')
-        messages.success(request, f"{n} inversion{'es' if n != 1 else ''} rechazada{'s' if n != 1 else ''}.")
+    n = PendingInvestment.objects.filter(propietario=request.user, estado='pendiente').update(estado='rechazada')
+    messages.success(request, f"{n} inversion{'es' if n != 1 else ''} rechazada{'s' if n != 1 else ''}.")
     return redirect('revisar_inversiones')
 
 @login_required

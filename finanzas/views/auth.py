@@ -1,13 +1,16 @@
 import logging
 
-from django.utils import timezone
-from django.contrib import messages
-from django.contrib.auth import login, logout
-from django.core.mail import send_mail
 from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth import login, logout, views as auth_views
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
+from django.core.exceptions import ValidationError
+from django.core.mail import send_mail
+from django.core.validators import validate_email
+from django.shortcuts import redirect, render
+from django.utils import timezone
 from django.views.decorators.http import require_POST
-from django.shortcuts import render, redirect
 
 
 import requests
@@ -23,17 +26,90 @@ from .agent_ready import render_page_markdown, wants_markdown
 
 logger = logging.getLogger(__name__)
 
+
+def _ip_cliente(request) -> str:
+    xff = (request.META.get("HTTP_X_FORWARDED_FOR") or "").strip()
+    if xff:
+        return xff.split(",")[0].strip()[:64]
+    return (request.META.get("REMOTE_ADDR") or "unknown")[:64]
+
+
+def _supera_limite(request, ambito: str, limite: int, ventana_seg: int = 600) -> bool:
+    if not getattr(settings, "RATELIMIT_ENABLE", True):
+        return False
+    clave = f"rl:{ambito}:{_ip_cliente(request)}"
+    actual = cache.get(clave, 0)
+    if actual >= limite:
+        return True
+    if actual == 0:
+        cache.set(clave, 1, timeout=ventana_seg)
+    else:
+        try:
+            cache.incr(clave)
+        except ValueError:
+            cache.set(clave, actual + 1, timeout=ventana_seg)
+    return False
+
+
+class RateLimitedLoginView(auth_views.LoginView):
+    """LoginView con límite de intentos fallidos por IP para mitigar fuerza bruta."""
+    template_name = 'iniciosesion.html'
+    MAX_FALLOS = 10
+    VENTANA_SEG = 600
+
+    def _clave_fallos(self) -> str:
+        return f"rl:login_fail:{_ip_cliente(self.request)}"
+
+    def post(self, request, *args, **kwargs):
+        if getattr(settings, "RATELIMIT_ENABLE", True) and cache.get(self._clave_fallos(), 0) >= self.MAX_FALLOS:
+            form = self.get_form()
+            form.add_error(None, "Demasiados intentos fallidos. Espera unos minutos antes de intentarlo de nuevo.")
+            return self.render_to_response(self.get_context_data(form=form), status=429)
+        return super().post(request, *args, **kwargs)
+
+    def form_invalid(self, form):
+        if getattr(settings, "RATELIMIT_ENABLE", True):
+            clave = self._clave_fallos()
+            actual = cache.get(clave, 0)
+            cache.set(clave, actual + 1, timeout=self.VENTANA_SEG)
+        return super().form_invalid(form)
+
+    def form_valid(self, form):
+        cache.delete(self._clave_fallos())
+        return super().form_valid(form)
+
+
+@require_POST
 def enviar_pregunta(request):
-    if request.method == "POST":
-        email = request.POST.get("email")
-        message = request.POST.get("message")
-        subject = "Nueva pregunta desde el sitio"
-        body = f"Correo: {email}\n\nMensaje:\n{message}"
-        send_mail(subject, body, None, [settings.EMAIL_HOST_USER])  # None = DEFAULT_FROM_EMAIL
-        messages.success(request, "Tu mensaje ha sido enviado correctamente.")
-        if request.POST.get("next") == "contact":
-            return redirect('contact')
-    return redirect('home')
+    destino = 'contact' if request.POST.get("next") == "contact" else 'home'
+    if _supera_limite(request, "contacto", limite=5, ventana_seg=600):
+        messages.error(request, "Has enviado demasiados mensajes seguidos. Intenta de nuevo en unos minutos.")
+        return redirect(destino)
+
+    email = (request.POST.get("email") or "").strip()
+    message = (request.POST.get("message") or "").strip()
+    if not email or not message or "\r" in email or "\n" in email or len(email) > 254:
+        messages.error(request, "Por favor ingresa un correo válido y un mensaje.")
+        return redirect(destino)
+    try:
+        validate_email(email)
+    except ValidationError:
+        messages.error(request, "La dirección de correo electrónico no es válida.")
+        return redirect(destino)
+
+    message = message[:2000]
+    subject = "Nueva pregunta desde el sitio"
+    body = f"Correo: {email}\n\nMensaje:\n{message}"
+    if settings.EMAIL_HOST_USER:
+        try:
+            send_mail(subject, body, None, [settings.EMAIL_HOST_USER])
+        except Exception:
+            logger.exception("Error enviando correo de contacto desde enviar_pregunta")
+            messages.error(request, "No pudimos enviar tu mensaje en este momento. Escríbenos a soporte@prismavault.mx.")
+            return redirect(destino)
+    messages.success(request, "Tu mensaje ha sido enviado correctamente.")
+    return redirect(destino)
+
 
 def home(request):
     if wants_markdown(request):
@@ -42,8 +118,13 @@ def home(request):
         return redirect('dashboard')
     return render(request, 'index.html')
 
+
 def registro(request):
     if request.method == 'POST':
+        if _supera_limite(request, "registro", limite=10, ventana_seg=600):
+            form = FormularioRegistroPersonalizado(request.POST)
+            form.add_error(None, "Demasiados intentos de registro desde tu conexión. Intenta más tarde.")
+            return render(request, 'registro.html', {'form': form}, status=429)
         form = FormularioRegistroPersonalizado(request.POST)
 
         if form.is_valid():
@@ -52,7 +133,7 @@ def registro(request):
             return redirect('dashboard')
     else:
         form = FormularioRegistroPersonalizado()
-    
+
     context = {'form': form}
     return render(request, 'registro.html', context)
 

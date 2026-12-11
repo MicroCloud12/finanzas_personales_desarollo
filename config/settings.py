@@ -10,13 +10,20 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv()
 NPM_BIN_PATH = r"C:\Program Files\nodejs\npm.cmd"
 
-SECRET_KEY = os.getenv("SECRET_KEY")
+_RUNNING_TESTS = "test" in sys.argv
+_BUILD_CMDS = {"collectstatic", "generar_llave_cifrado", "crear_planes_mp", "help", "check"}
+
+SECRET_KEY = (os.getenv("SECRET_KEY") or "").strip()
 DEBUG = os.getenv("DEBUG", "False").lower() == "true"
-ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1").split(',')
+if not SECRET_KEY:
+    if _RUNNING_TESTS or (_BUILD_CMDS & set(sys.argv[1:])):
+        SECRET_KEY = "django-test-or-build-ephemeral-key-do-not-use-in-prod"
+    else:
+        raise ImproperlyConfigured("Falta SECRET_KEY en las variables de entorno.")
+
+ALLOWED_HOSTS = [h.strip() for h in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if h.strip()]
 
 # Llave maestra para desenvolver las llaves de cifrado por usuario (MultiFernet: soporta rotación con comas).
-_RUNNING_TESTS = "test" in sys.argv
-_BUILD_CMDS = {"collectstatic", "generar_llave_cifrado", "help"}
 DATA_ENCRYPTION_KEY = os.getenv("DATA_ENCRYPTION_KEY", "").strip()
 if not DATA_ENCRYPTION_KEY and _RUNNING_TESTS:
     # Llave determinista exclusiva para pruebas automatizadas cuando no viene en entorno.
@@ -160,8 +167,8 @@ CELERY_RESULT_SERIALIZER = 'json'
 
 SITE_ID = 1
 # Allauth Settings
-ACCOUNT_EMAIL_VERIFICATION = 'optional' # Puedes cambiarlo a 'mandatory' si quieres verificación de email
-ACCOUNT_LOGOUT_ON_GET = True # Permite el logout con GET para simplificar
+ACCOUNT_EMAIL_VERIFICATION = 'optional' # Protegido en pre_social_login contra pre-account takeover
+ACCOUNT_LOGOUT_ON_GET = False # Cerrar sesión requiere POST con token CSRF
 
 # Permiso para leer Drive. Google lo clasifica como "restringido" (verificación con auditoría de
 # seguridad), así que NO va en el login: se pide aparte, solo a quien pulse "Conectar Google Drive"
@@ -186,7 +193,25 @@ SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = True
 SOCIALACCOUNT_AUTO_SIGNUP = True
 SOCIALACCOUNT_STORE_TOKENS = True
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-CSRF_TRUSTED_ORIGINS = os.getenv("CSRF_TRUSTED_ORIGINS", '').split(',')
+MERCADOPAGO_WEBHOOK_SECRET = os.getenv("MERCADOPAGO_WEBHOOK_SECRET", "").strip()
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip() for origin in os.getenv("CSRF_TRUSTED_ORIGINS", "").split(",") if origin.strip()
+]
+
+X_FRAME_OPTIONS = 'DENY'
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SAMESITE = 'Lax'
+
+if not DEBUG and not _RUNNING_TESTS:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_SSL_REDIRECT = os.getenv("SECURE_SSL_REDIRECT", "True").lower() == "true"
+    SECURE_HSTS_SECONDS = int(os.getenv("SECURE_HSTS_SECONDS", "31536000"))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = False
 
 LOGGING = {
     'version': 1,
@@ -204,8 +229,11 @@ LOGGING = {
         },
         'file': {
             'level': 'INFO',
-            'class': 'logging.FileHandler',
-            'filename': 'debug.log', # El archivo se creará en la raíz de tu proyecto
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': BASE_DIR / 'debug.log',
+            'maxBytes': 5 * 1024 * 1024,
+            'backupCount': 3,
+            'encoding': 'utf-8',
             'formatter': 'verbose',
         },
     },
@@ -216,8 +244,8 @@ LOGGING = {
             'propagate': True,
         },
         'finanzas': {
-            'handlers': ['console', 'file'], # Envía los logs a la consola y al archivo
-            'level': 'DEBUG', # Captura desde el nivel más bajo (DEBUG)
+            'handlers': ['console', 'file'],
+            'level': 'DEBUG' if DEBUG else 'INFO',
             'propagate': False,
         },
     },

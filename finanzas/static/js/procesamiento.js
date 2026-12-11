@@ -143,8 +143,16 @@ function initTaskProcessor() {
         updateUIProgress(0, "Iniciando...", 'bg-indigo-600');
 
         try {
-            const initialResponse = await fetch(startBtn.dataset.startUrl);
+            const initialResponse = await fetch(startBtn.dataset.startUrl, {
+                method: 'POST',
+                headers: {
+                    'X-CSRFToken': getCookie('csrftoken')
+                }
+            });
             const initialData = await initialResponse.json();
+            if (!initialResponse.ok) {
+                throw new Error(initialData.error || initialData.message || `Error ${initialResponse.status}`);
+            }
             currentTaskId = initialData.task_id;
 
             updateUIProgress(15, "Buscando tickets...");

@@ -14,11 +14,80 @@ from google.api_core.exceptions import ResourceExhausted
 from django.conf import settings
 from django.contrib.auth.models import User
 from .services import GoogleDriveService, StockPriceService, TransactionService, InvestmentService, get_gemini_service, ExchangeRateService, MistralOCRService, BillingService
+from .services.integration_service import escape_drive_query_literal
 from . import planes
 from .models import (Deuda, AmortizacionPendiente, Factura, HistorialReciboServicio, Presupuesto,
                      PortfolioHistory, inversiones, Cuenta, registro_transacciones)
 
 logger = logging.getLogger(__name__)
+
+# Protección contra decompression bombs en imágenes maliciosas
+Image.MAX_IMAGE_PIXELS = 25_000_000
+
+PREFIJOS_GRUPO_PERMITIDOS = (
+    'finanzas.tasks.process_single_ticket-',
+    'finanzas.tasks.process_single_inversion-',
+    'finanzas.tasks.process_single_amortization-',
+    'finanzas.tasks.process_single_invoice-',
+    'finanzas.tasks.process_single_utility_bill-',
+)
+
+
+def _clave_dueno_tarea(task_id: str) -> str:
+    return f"tarea-dueno-{task_id}"
+
+
+def registrar_dueno_tarea(task_id: str, user_id: int, request=None) -> None:
+    """Registra la propiedad `task_id -> user_id` en caché, sesión HTTP y backend de Celery."""
+    if not task_id or not user_id:
+        return
+    from django.core.cache import cache
+    clave = _clave_dueno_tarea(task_id)
+    cache.set(clave, str(int(user_id)), timeout=86400)
+    if request is not None and hasattr(request, 'session'):
+        propias = list(request.session.get('mis_tareas_celery', []))
+        if task_id not in propias:
+            propias.append(task_id)
+            request.session['mis_tareas_celery'] = propias[-30:]
+    if not getattr(settings, 'CELERY_TASK_ALWAYS_EAGER', False):
+        from config.celery import app
+        try:
+            app.backend.set(clave, str(int(user_id)).encode('utf-8'))
+        except Exception:
+            pass
+
+
+def es_dueno_tarea(task_id: str, user_id: int, request=None) -> bool:
+    """Comprueba que `task_id` haya sido iniciada por `user_id`."""
+    if not task_id or not user_id:
+        return False
+    uid_str = str(int(user_id))
+    if request is not None and hasattr(request, 'session'):
+        if task_id in (request.session.get('mis_tareas_celery') or []):
+            return True
+    from django.core.cache import cache
+    clave = _clave_dueno_tarea(task_id)
+    en_cache = cache.get(clave)
+    if en_cache is not None:
+        return str(en_cache).strip() == uid_str
+    if not getattr(settings, 'CELERY_TASK_ALWAYS_EAGER', False):
+        from config.celery import app
+        try:
+            raw = app.backend.get(clave)
+            if raw is not None:
+                texto = raw.decode('utf-8') if isinstance(raw, (bytes, bytearray)) else str(raw)
+                return texto.strip() == uid_str
+        except Exception:
+            pass
+    return False
+
+
+def es_dueno_grupo(group_id: str, user_id: int) -> bool:
+    """Comprueba que el `group_id` determinista (`<tarea>-<uid>`) corresponda a `user_id`."""
+    if not group_id or not user_id:
+        return False
+    sufijo = f"-{int(user_id)}"
+    return group_id.endswith(sufijo) and group_id.startswith(PREFIJOS_GRUPO_PERMITIDOS)
 
 def load_and_optimize_image(file_content, max_width: int = 1024, quality: int = 80) -> bytes:
     """Reduce el tamaño y comprime la imagen para agilizar la llamada a la IA."""
@@ -89,18 +158,17 @@ def _lanzar_grupo(tarea, archivos, *args):
     en_curso = GroupResult.restore(gid)
     if en_curso is not None and not en_curso.ready() and _lote_vigente(tarea.app, gid):
         return {'status': 'STARTED', 'task_group_id': gid, 'total_tasks': len(en_curso)}
-    # Cuota del plan: cada archivo mandado a la IA cuenta como un documento del mes.
+    # Cuota del plan: reserva atómica con select_for_update para evitar carreras concurrentes.
     usuario = User.objects.get(id=args[0])
-    restantes = planes.documentos_restantes(usuario)
-    if restantes <= 0:
+    asignados = planes.reservar_documentos(usuario, len(archivos))
+    if asignados <= 0:
         return {'status': 'SIN_CUOTA', 'message': planes.mensaje_sin_cuota(usuario)}
-    archivos = archivos[:restantes]
+    archivos = archivos[:asignados]
     job = group(tarea.s(*args, item['id'], item['name'], item['mimeType']).set(countdown=i * SEGUNDOS_ENTRE_ARCHIVOS)
                 for i, item in enumerate(archivos))
     result_group = job.apply_async(task_id=gid)  # en un group, task_id se usa como id del grupo
     result_group.save()
     _marcar_lote(tarea.app, gid, len(archivos))
-    planes.registrar_documentos(usuario, len(archivos))
     return {'status': 'STARTED', 'task_group_id': result_group.id, 'total_tasks': len(archivos)}
 
 def _build_user_context(user) -> str:
@@ -303,7 +371,7 @@ def _is_bank_transfer(text: str) -> bool:
     bank_words = ["TRANSFERENCIA", "SPEI", "CLAVE DE RASTREO", "CUENTA ORIGEN", "CUENTA DESTINO", "FOLIO DE AUTORIZACIÓN", "REFERENCIA NUMÉRICA", "REFERENCIA NUMERICA"]
     return any(word in text_upper for word in bank_words) and "TICKET" not in text_upper and "FACTURA" not in text_upper
 
-def _normalize_store_name(datos_extraidos: dict) -> str:
+def _normalize_store_name(datos_extraidos: dict, user=None) -> str:
     """Obtiene y normaliza el nombre de la tienda."""
     nombre_ia = (datos_extraidos.get("tienda") or datos_extraidos.get("establecimiento") or "DESCONOCIDO").upper().strip()
     
@@ -311,7 +379,7 @@ def _normalize_store_name(datos_extraidos: dict) -> str:
         logger.info(f"Tienda reconocida por IA: {nombre_ia}")
         return nombre_ia
         
-    tienda_obj = BillingService.buscar_tienda_fuzzy(nombre_ia)
+    tienda_obj = BillingService.buscar_tienda_fuzzy(nombre_ia, user=user)
     if tienda_obj:
         logger.info(f"Tienda normalizada por Fuzzy: {nombre_ia} -> {tienda_obj.tienda}")
         return tienda_obj.tienda
@@ -335,7 +403,7 @@ def process_single_invoice(self, user_id: int, file_id: str, file_name: str, mim
         if _is_bank_transfer(texto_ticket):
             return {'status': 'SKIPPED', 'file_name': file_name, 'reason': 'Parece transferencia bancaria, ignorado en facturación.'}
 
-        contexto_str = BillingService.preparar_contexto_para_gemini(texto_ticket)
+        contexto_str = BillingService.preparar_contexto_para_gemini(texto_ticket, user=user)
         
         try:
             datos_extraidos = get_gemini_service().extract_from_text(
@@ -358,7 +426,7 @@ def process_single_invoice(self, user_id: int, file_id: str, file_name: str, mim
         if datos_extraidos.get("es_transferencia", False):
              return {'status': 'SKIPPED', 'file_name': file_name, 'reason': 'Gemini detectó que es una transferencia o pago de servicios.'}
 
-        tienda_final = _normalize_store_name(datos_extraidos)
+        tienda_final = _normalize_store_name(datos_extraidos, user=user)
 
         payload_facturacion = datos_extraidos.get("campos_adicionales", {})
         payload_facturacion['tienda'] = tienda_final
@@ -382,9 +450,11 @@ def process_single_invoice(self, user_id: int, file_id: str, file_name: str, mim
 
 @shared_task
 def process_drive_for_invoices(user_id: int):
-    """Tarea Maestra: Busca archivos y lanza los workers."""
+    """Tarea Maestra: Busca archivos y lanza los workers (exclusivo del plan Pro)."""
     try:
         user = User.objects.get(id=user_id)
+        if not planes.puede_facturar(user):
+            return {'status': 'SIN_PLAN', 'message': 'La facturación CFDI es exclusiva del plan Pro.'}
         files_to_process = _get_files_from_drive_folder(user, "Tickets de Compra")
 
         if not files_to_process:
@@ -476,16 +546,22 @@ def carpeta_recibos(drive_service, categoria_lower: str) -> list:
     if not carpetas:
         raise ValueError("No se encontró la carpeta 'Recibos' en tu Google Drive. Asegúrate de crearla.")
         
-    carpeta_id = carpetas[0]['id']
-    cat_upper, cat_title = categoria_lower.upper(), categoria_lower.capitalize()
-    query_sub = f"mimeType='application/vnd.google-apps.folder' and '{carpeta_id}' in parents and trashed=false and (name='{categoria_lower}' or name='{cat_title}' or name='{cat_upper}')"
-    
+    carpeta_id = escape_drive_query_literal(carpetas[0]['id'])
+    cat_low_q = escape_drive_query_literal(categoria_lower)
+    cat_title_q = escape_drive_query_literal(categoria_lower.capitalize())
+    cat_upper_q = escape_drive_query_literal(categoria_lower.upper())
+    query_sub = (
+        f"mimeType='application/vnd.google-apps.folder' and '{carpeta_id}' in parents "
+        f"and trashed=false and (name='{cat_low_q}' or name='{cat_title_q}' or name='{cat_upper_q}')"
+    )
+
     subcarpetas = drive_service.service.files().list(q=query_sub, spaces='drive', fields='files(id)').execute().get('files', [])
     if not subcarpetas:
         raise ValueError(f"Se encontró la carpeta 'Recibos', pero no la subcarpeta '{categoria_lower}'. Asegúrate de crearla.")
-        
+
+    sub_id = escape_drive_query_literal(subcarpetas[0]['id'])
     return drive_service.service.files().list(
-        q=f"'{subcarpetas[0]['id']}' in parents and trashed=false",
+        q=f"'{sub_id}' in parents and trashed=false",
         fields="files(id, name, mimeType)"
     ).execute().get('files', [])
 
@@ -507,7 +583,7 @@ def process_drive_utility_bills(user_id: int, presupuesto_id: int, categoria_low
         files_to_process = [
             a for a in archivos 
             if (a['mimeType'].startswith('image/') or a['mimeType'] == 'application/pdf') 
-            and not HistorialReciboServicio.objects.filter(archivo_drive_id=a['id']).exists()
+            and not HistorialReciboServicio.objects.filter(propietario=user, archivo_drive_id=a['id']).exists()
         ]
                 
         if not files_to_process:

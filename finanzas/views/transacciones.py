@@ -18,7 +18,11 @@ from ..importacion import (VACIOS, a_sesion, aplicar_alias, aprender_alias, coin
                            de_sesion, decodificar, importar, leer_csv)
 from ..categorias import Sugeridor, categorias_para, clasificar_ticket, monto_de_ticket
 from ..tasks import (
-    process_drive_tickets, olvidar_lote,
+    es_dueno_grupo,
+    es_dueno_tarea,
+    olvidar_lote,
+    process_drive_tickets,
+    registrar_dueno_tarea,
 )
 from ..forms import (
     TransaccionesForm
@@ -34,6 +38,29 @@ from .. import planes
 
 logger = logging.getLogger(__name__)
 
+MAX_CSV_BYTES = 5 * 1024 * 1024   # 5 MB máximo por carga CSV
+MAX_CSV_FILAS = 5000              # tope de filas por lote en sesión
+_PREFIJOS_FORMULA_CSV = ('=', '+', '-', '@', '\t', '\r')
+
+
+def _anio_mes_seguros(request, default_year: int, default_month: int) -> tuple[int, int]:
+    try:
+        year = int(request.GET.get('year', default_year))
+        month = int(request.GET.get('month', default_month))
+    except (TypeError, ValueError):
+        return default_year, default_month
+    if not (1900 <= year <= 2100 and 1 <= month <= 12):
+        return default_year, default_month
+    return year, month
+
+
+def _sanitizar_celda_csv(valor) -> str:
+    """Neutraliza inyección de fórmulas en Excel prefijando `'` si el texto comienza con `=`, `+`, `-`, `@`, TAB o CR."""
+    texto = "" if valor is None else str(valor)
+    if texto.startswith(_PREFIJOS_FORMULA_CSV):
+        return "'" + texto
+    return texto
+
 def _aprobar(request, ticket_id):
     """Aprueba un ticket con los campos de SU fila del formulario (sufijo _<id>)."""
     campo = lambda nombre, default=None: request.POST.get(f'{nombre}_{ticket_id}', default)
@@ -47,43 +74,43 @@ def _aprobar(request, ticket_id):
         monto=campo('monto', '').strip(),
     )
 
+@require_POST
 @login_required
 def aprobar_todos_tickets(request):
     """Aprueba todos los tickets pendientes, cada uno con lo elegido en su fila."""
-    if request.method == 'POST':
-        aprobados = omitidos = 0
-        for ticket in TransaccionPendiente.objects.filter(propietario=request.user, estado='pendiente'):
-            monto = request.POST.get(f'monto_{ticket.id}', '').strip()
-            if clasificar_ticket(ticket.datos_json) != 'MOVIMIENTO' and not monto:
-                omitidos += 1   # sin monto no hay nada que registrar
-            elif _aprobar(request, ticket.id) is not None:
-                aprobados += 1
-            else:
-                omitidos += 1
+    aprobados = omitidos = 0
+    for ticket in TransaccionPendiente.objects.filter(propietario=request.user, estado='pendiente'):
+        monto = request.POST.get(f'monto_{ticket.id}', '').strip()
+        if clasificar_ticket(ticket.datos_json) != 'MOVIMIENTO' and not monto:
+            omitidos += 1   # sin monto no hay nada que registrar
+        elif _aprobar(request, ticket.id) is not None:
+            aprobados += 1
+        else:
+            omitidos += 1
 
-        if aprobados:
-            messages.success(request, f"{aprobados} tickets han sido aprobados correctamente.")
-        elif not omitidos:
-            messages.warning(request, "No se seleccionaron tickets para aprobar o faltaron datos.")
-        if omitidos:
-            messages.info(request, f"{omitidos} ticket(s) sin monto se dejaron pendientes: escribe el monto en la fila o recházalos.")
+    if aprobados:
+        messages.success(request, f"{aprobados} tickets han sido aprobados correctamente.")
+    elif not omitidos:
+        messages.warning(request, "No se seleccionaron tickets para aprobar o faltaron datos.")
+    if omitidos:
+        messages.info(request, f"{omitidos} ticket(s) sin monto se dejaron pendientes: escribe el monto en la fila o recházalos.")
 
     return redirect('revisar_tickets')
 
+@require_POST
 @login_required
 def rechazar_todos_tickets(request):
-    if request.method == 'POST':
-        TransaccionPendiente.objects.filter(propietario=request.user, estado='pendiente').update(estado='rechazada')
+    TransaccionPendiente.objects.filter(propietario=request.user, estado='pendiente').update(estado='rechazada')
     return redirect('revisar_tickets')
 
+@require_POST
 @login_required
 def aprobar_ticket(request, ticket_id):
     """Aprueba un SOLO ticket tomando sus campos del formulario grande."""
-    if request.method == 'POST':
-        if _aprobar(request, ticket_id) is None:
-            messages.warning(request, "Ese ticket no tiene monto: escríbelo en la fila para poder registrarlo.")
-        else:
-            messages.success(request, "Ticket aprobado correctamente.")
+    if _aprobar(request, ticket_id) is None:
+        messages.warning(request, "Ese ticket no tiene monto: escríbelo en la fila para poder registrarlo.")
+    else:
+        messages.success(request, "Ticket aprobado correctamente.")
     return redirect('revisar_tickets')
 
 @login_required
@@ -107,8 +134,7 @@ def lista_transacciones(request):
     es_usuario_premium = planes.puede_procesar(request.user)   # le quedan documentos con IA este mes
     current_year = datetime.now().year
     current_month = datetime.now().month
-    year = int(request.GET.get('year', current_year))
-    month = int(request.GET.get('month', current_month))
+    year, month = _anio_mes_seguros(request, current_year, current_month)
     transacciones_del_mes = registro_transacciones.objects.filter(
         propietario=request.user,
         fecha__year=year,
@@ -172,10 +198,16 @@ def subir_csv(request):
     if not archivo:
         messages.error(request, "Elige un archivo .csv.")
         return redirect('lista_transacciones')
+    if getattr(archivo, 'size', 0) > MAX_CSV_BYTES:
+        messages.error(request, "El archivo CSV supera el tamaño máximo permitido de 5 MB.")
+        return redirect('lista_transacciones')
     try:
-        filas, es_santander = leer_csv(decodificar(archivo.read()))
+        filas, es_santander = leer_csv(decodificar(archivo.read(MAX_CSV_BYTES + 1)))
     except (ValueError, UnicodeDecodeError) as e:
         messages.error(request, f"No pude leer {archivo.name}: {e}. No se guardó nada.")
+        return redirect('lista_transacciones')
+    if len(filas) > MAX_CSV_FILAS:
+        messages.error(request, f"El archivo contiene demasiados movimientos ({len(filas)}). Súbelo en bloques de hasta {MAX_CSV_FILAS}.")
         return redirect('lista_transacciones')
     if not filas:
         messages.warning(request, f"{archivo.name} no trae movimientos.")
@@ -272,8 +304,8 @@ def descargar_csv(request):
                    .select_related('origen', 'destino').order_by('fecha', 'id'))
     nombre = 'movimientos'
     if request.GET.get('todo') != '1':
-        year = int(request.GET.get('year', datetime.now().year))
-        month = int(request.GET.get('month', datetime.now().month))
+        now_dt = datetime.now()
+        year, month = _anio_mes_seguros(request, now_dt.year, now_dt.month)
         movimientos = movimientos.filter(fecha__year=year, fecha__month=month)
         nombre += f'_{year}-{month:02d}'
     cuenta_id = request.GET.get('cuenta', '')
@@ -284,19 +316,27 @@ def descargar_csv(request):
 
     respuesta = HttpResponse(content_type='text/csv; charset=utf-8')
     respuesta['Content-Disposition'] = f'attachment; filename="{nombre}.csv"'
-    respuesta.write('﻿')  # BOM: así Excel abre bien los acentos
+    respuesta.write('\ufeff')  # BOM: así Excel abre bien los acentos
     escritor = csv.writer(respuesta, delimiter=';')
     escritor.writerow(['Usuario', 'Fecha', 'Descripcion', 'Categoria', 'Monto', 'Tipo',
                        'Cuenta de origen', 'Cuenta de destino', 'Nota', 'Id'])
     tipos = {'GASTO': 'gasto', 'INGRESO': 'ingreso'}
     for t in movimientos:
-        nota = '' if t.tipo in ('GASTO', 'INGRESO', 'TRANSFERENCIA') else t.get_tipo_display()  # pago de mensualidad / a capital
+        nota = '' if t.tipo in ('GASTO', 'INGRESO', 'TRANSFERENCIA') else t.get_tipo_display()
         if t.monto_interes:
             nota += f' (interés {t.monto_interes:.2f})'
-        escritor.writerow([request.user.username, t.fecha.strftime('%d/%m/%Y'), t.descripcion, t.categoria,
-                           f'{t.monto:.2f}', tipos.get(t.tipo, 'transferencia'),
-                           t.origen.nombre if t.origen else t.cuenta_origen,
-                           t.destino.nombre if t.destino else t.cuenta_destino, nota, t.id])
+        escritor.writerow([
+            _sanitizar_celda_csv(request.user.username),
+            t.fecha.strftime('%d/%m/%Y'),
+            _sanitizar_celda_csv(t.descripcion),
+            _sanitizar_celda_csv(t.categoria),
+            f'{t.monto:.2f}',
+            tipos.get(t.tipo, 'transferencia'),
+            _sanitizar_celda_csv(t.origen.nombre if t.origen else t.cuenta_origen),
+            _sanitizar_celda_csv(t.destino.nombre if t.destino else t.cuenta_destino),
+            _sanitizar_celda_csv(nota),
+            t.id,
+        ])
     return respuesta
 
 @login_required
@@ -346,24 +386,23 @@ def revisar_tickets(request):
         'tiene_cuenta_ahorro': any(c.tipo == 'AHORRO' for c in sugeridor.cuentas),
     })
 
+@require_POST
 @login_required
 def rechazar_ticket(request, ticket_id):
     TransaccionPendiente.objects.filter(id=ticket_id, propietario=request.user).update(estado='rechazada')
     return redirect('revisar_tickets')
 
+@require_POST
 @login_required
 def iniciar_procesamiento_drive(request):
-    """
-    Inicia el proceso de descubrimiento y procesamiento paralelo de tickets.
-    """
+    """Inicia el proceso de descubrimiento y procesamiento paralelo de tickets."""
     try:
-        # La lógica de token ahora está dentro del servicio, pero la vista
-        # debe asegurarse de que la tarea se inicie.
         task = process_drive_tickets.delay(request.user.id)
+        registrar_dueno_tarea(task.id, request.user.id, request=request)
         return JsonResponse({"task_id": task.id}, status=202)
-    except Exception as e:
-        # Captura errores generales durante el inicio de la tarea
-        return JsonResponse({"error": f"No se pudo iniciar la tarea: {str(e)}"}, status=400)
+    except Exception:
+        logger.exception("No se pudo iniciar process_drive_tickets para usuario %s", request.user.id)
+        return JsonResponse({"error": "No se pudo iniciar la sincronización en este momento."}, status=500)
 
 @login_required
 def vista_procesamiento_automatico(request):
@@ -380,54 +419,47 @@ def vista_procesamiento_automatico(request):
 
 @login_required
 def get_initial_task_result(request, task_id):
-    """
-    Consulta el resultado de la tarea "lanzadora". Su único trabajo es
-    esperar a que esta tarea termine para devolver el ID del grupo.
-    """
+    """Consulta el resultado de la tarea lanzadora si pertenece al usuario autenticado."""
+    if not es_dueno_tarea(task_id, request.user.id, request=request):
+        return JsonResponse({"status": "FORBIDDEN", "error": "No autorizado"}, status=403)
     try:
         task_result = AsyncResult(task_id)
         if task_result.ready():
             return JsonResponse({"status": "SUCCESS", "result": task_result.result})
-        else:
-            return JsonResponse({"status": "PENDING"})
+        return JsonResponse({"status": "PENDING"})
     except Exception as e:
         logger.error(f"Error en get_initial_task_result: {e}")
-        return JsonResponse({"status": "FAILURE", "info": str(e)}, status=500)
+        return JsonResponse({"status": "FAILURE", "info": "Error al consultar el estado de la tarea."}, status=500)
 
 @login_required
 def get_group_status(request, group_id):
-    """
-    Consulta el estado de un GroupResult para reportar el progreso.
-    """
+    """Consulta el estado de un GroupResult del propio usuario para reportar el progreso."""
+    if not es_dueno_grupo(group_id, request.user.id):
+        return JsonResponse({"status": "FORBIDDEN", "error": "No autorizado"}, status=403)
     try:
         group_result = GroupResult.restore(group_id)
         if not group_result:
-             return JsonResponse({"status": "PENDING"})
+            return JsonResponse({"status": "PENDING"})
 
         if group_result.ready():
-            # Terminó, pero no todo fue éxito necesariamente: la pantalla avisa cuántos fallaron.
             fallidos = sum(1 for r in group_result.results if r.failed())
             return JsonResponse({"status": "COMPLETED", "total": len(group_result), "fallidos": fallidos})
-        else:
-            total = len(group_result)
-            completed = group_result.completed_count()
-            return JsonResponse({
-                "status": "PROGRESS",
-                "total": total,
-                "completed": completed,
-                "progress": int((completed / total) * 100) if total > 0 else 0
-            })
+        total = len(group_result)
+        completed = group_result.completed_count()
+        return JsonResponse({
+            "status": "PROGRESS",
+            "total": total,
+            "completed": completed,
+            "progress": int((completed / total) * 100) if total > 0 else 0,
+        })
     except Exception as e:
         logger.error(f"Error en get_group_status: {e}")
-        return JsonResponse({"status": "FAILURE", "info": str(e)}, status=500)
+        return JsonResponse({"status": "FAILURE", "info": "Error al consultar el progreso del lote."}, status=500)
 
 @require_POST
 @login_required
 def cancelar_procesamiento(request):
-    """
-    Controlador para revocar la tarea principal y el grupo de tareas hijo
-    del autoescaneo para detener el consumo de recursos.
-    """
+    """Revoca únicamente tareas y lotes pertenecientes al usuario autenticado."""
     try:
         data = json.loads(request.body)
         task_id = data.get('task_id')
@@ -437,19 +469,24 @@ def cancelar_procesamiento(request):
         if not task_id:
             return JsonResponse({'status': 'error', 'message': 'Falta task_id'}, status=400)
 
-        # Revocar la tarea principal (por si aún no empieza a hacer dispatch del grupo)
+        if not es_dueno_tarea(task_id, request.user.id, request=request):
+            logger.warning("Intento de revocar task_id ajeno (%s) por usuario %s", task_id, request.user.id)
+            return JsonResponse({'status': 'error', 'message': 'No autorizado para cancelar esta tarea.'}, status=403)
+
+        if group_id and not es_dueno_grupo(group_id, request.user.id):
+            logger.warning("Intento de revocar group_id ajeno (%s) por usuario %s", group_id, request.user.id)
+            return JsonResponse({'status': 'error', 'message': 'No autorizado para cancelar este grupo.'}, status=403)
+
         celery_app.control.revoke(task_id, terminate=True)
         logger.info(f"Tarea principal revocada: {task_id}")
 
-        # Si ya se generó el group_id, revocamos todas las subtareas pendientes
         if group_id:
             group_result = GroupResult.restore(group_id)
             if group_result:
                 group_result.revoke()
                 logger.info(f"Grupo de tareas revocado: {group_id}")
-            olvidar_lote(group_id)  # el siguiente clic lanza un lote nuevo en vez de pegarse a este
+            olvidar_lote(group_id)
 
-        # Rechazar los registros que pudieron haberse creado parcialmente antes de cancelar
         if cancel_type == 'tickets':
             TransaccionPendiente.objects.filter(propietario=request.user, estado='pendiente').update(estado='rechazada')
         elif cancel_type == 'inversiones':
@@ -457,7 +494,7 @@ def cancelar_procesamiento(request):
         elif cancel_type == 'deudas':
             AmortizacionPendiente.objects.filter(deuda__propietario=request.user, estado='pendiente').update(estado='rechazada')
         elif cancel_type == 'facturas':
-            Factura.objects.filter(propietario=request.user, estado='pendiente').update(estado='rechazada')
+            Factura.objects.filter(propietario=request.user, estado='pendiente').update(estado='imposible')
 
         return JsonResponse({'status': 'success', 'message': 'Procesamiento cancelado exitosamente.'})
     except Exception as e:

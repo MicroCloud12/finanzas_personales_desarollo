@@ -69,6 +69,12 @@ def conectar_banco(request):
         except ErrorProveedor as e:
             messages.error(request, f"No pude completar la vinculación: {e}")
             return redirect('bancos_conectados')
+        # Evita que dos usuarios registren el mismo link_id del mismo proveedor
+        for existente in ConexionBancaria.objects.filter(proveedor=proveedor.nombre).exclude(propietario=request.user):
+            if existente.link_id == link_id:
+                logger.warning("Intento de reutilizar link_id ajeno en %s por usuario %s", proveedor.nombre, request.user.id)
+                messages.error(request, "Esa conexión bancaria no pertenece a tu cuenta.")
+                return redirect('bancos_conectados')
         conexion = ConexionBancaria.objects.create(
             propietario=request.user, proveedor=proveedor.nombre, link_id=link_id[:100],
             institucion=institucion, institucion_nombre=institucion_nombre or _nombre_institucion(proveedor, institucion))

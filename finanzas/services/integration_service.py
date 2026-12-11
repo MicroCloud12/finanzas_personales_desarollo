@@ -11,10 +11,17 @@ from googleapiclient.errors import HttpError
 from google.oauth2.credentials import Credentials
 from django.conf import settings
 from allauth.socialaccount.models import SocialApp, SocialToken, SocialAccount
-from django.contrib.sessions.models import Session
 from ..models import User
+from ..signals import revocar_sesiones_usuario
 
 logger = logging.getLogger(__name__)
+
+MAX_DRIVE_FILE_BYTES = 20 * 1024 * 1024  # 20 MB máximo por archivo leído de Drive
+
+
+def escape_drive_query_literal(valor: str) -> str:
+    """Escapa barras invertidas y comillas simples para parámetros `q` de Google Drive API v3."""
+    return str(valor or "").replace("\\", "\\\\").replace("'", "\\'")
 
 class GoogleDriveService:
     """Service to interact with Google Drive API."""
@@ -41,7 +48,8 @@ class GoogleDriveService:
 
     def _get_folder_id(self, folder_name: str) -> str | None:
         try:
-            query = f"name='{folder_name}' and mimeType='application/vnd.google-apps.folder' and trashed=false"
+            safe_name = escape_drive_query_literal(folder_name)
+            query = f"name='{safe_name}' and mimeType='application/vnd.google-apps.folder' and trashed=false"
             response = self.service.files().list(q=query, spaces='drive', fields='files(id)').execute()
             return response.get('files', [])[0]['id'] if response.get('files') else None
         except HttpError as error:
@@ -50,13 +58,15 @@ class GoogleDriveService:
 
     def list_files_in_folder(self, folder_name: str, mimetypes: list[str]) -> list[dict]:
         folder_id = self._get_folder_id(folder_name)
-        if not folder_id: return []
-        
-        mime_query = " or ".join([f"mimeType='{m}'" for m in mimetypes])
-        query = f"'{folder_id}' in parents and ({mime_query}) and trashed=false"
-        
+        if not folder_id:
+            return []
+
+        safe_folder_id = escape_drive_query_literal(folder_id)
+        mime_query = " or ".join([f"mimeType='{escape_drive_query_literal(m)}'" for m in mimetypes])
+        query = f"'{safe_folder_id}' in parents and ({mime_query}) and trashed=false"
+
         try:
-            results = self.service.files().list(q=query, fields="files(id, name, mimeType)").execute()
+            results = self.service.files().list(q=query, fields="files(id, name, mimeType, size)").execute()
             return results.get('files', [])
         except HttpError as error:
             logger.error(f"Google Drive list files error: {error}")
@@ -64,7 +74,10 @@ class GoogleDriveService:
 
     def get_file_content(self, file_id: str) -> BytesIO:
         request = self.service.files().get_media(fileId=file_id)
-        return BytesIO(request.execute())
+        data = request.execute()
+        if isinstance(data, (bytes, bytearray)) and len(data) > MAX_DRIVE_FILE_BYTES:
+            raise ValueError("El archivo de Google Drive excede el límite permitido de 20 MB.")
+        return BytesIO(data)
 
 class MercadoPagoService:
     """Service for Mercado Pago business logic.
@@ -194,12 +207,12 @@ class RISCService:
                 
                 if event_type == "https://schemas.openid.net/secevent/risc/event-type/account-disabled":
                     user.is_active = False
-                    user.save()
-                    Session.objects.filter(session_key__in=user.session_set.values_list('session_key', flat=True)).delete()
+                    user.save(update_fields=['is_active'])
+                    revocar_sesiones_usuario(user)
                     logger.warning(f"User {user.username} deactivated (Google account disabled via RISC).")
 
                 elif event_type == "https://schemas.openid.net/secevent/risc/event-type/sessions-revoked":
-                    Session.objects.filter(session_key__in=user.session_set.values_list('session_key', flat=True)).delete()
+                    revocar_sesiones_usuario(user)
                     logger.warning(f"User {user.username} sessions revoked via RISC.")
             except SocialAccount.DoesNotExist:
                 logger.warning(f"RISC event for unknown Google ID {user_google_id}.")

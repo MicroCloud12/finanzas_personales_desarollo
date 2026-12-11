@@ -71,7 +71,13 @@ document.addEventListener('DOMContentLoaded', function() {
         widget.style.opacity = '0.7';
         setTimeout(() => {
             visualCardName.textContent = card.nombre;
-            visualCardNumber.innerHTML = `<span class="inline-block relative top-[0.2em] transform translate-y-px">**** **** ****</span> <span class="ml-3">${card.terminacion || '0000'}</span>`;
+            const maskSpan = document.createElement('span');
+            maskSpan.className = 'inline-block relative top-[0.2em] transform translate-y-px';
+            maskSpan.textContent = '**** **** ****';
+            const last4Span = document.createElement('span');
+            last4Span.className = 'ml-3';
+            last4Span.textContent = card.terminacion || '0000';
+            visualCardNumber.replaceChildren(maskSpan, document.createTextNode(' '), last4Span);
             setText('visualCardSaldo', card.saldo);
             if (indexLabel) indexLabel.textContent = `( ${index + 1}/${tarjetas.length} )`;
             widget.style.background = BACKGROUND_GRADIENTS[index % BACKGROUND_GRADIENTS.length];
